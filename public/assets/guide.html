@@ -159,12 +159,12 @@
   <body>
     <main class="container">
       <header>
-        <span class="badge">GUIDE CLIENT · MARINEVISION AI</span>
+        <span class="badge">GUIDE CLIENT · MARINA VISIONNAIRE v1.0.0</span>
         <h1>Bienvenue sur Marina Visionnaire</h1>
         <p class="subtitle">
-          Guide pratique pour la navigation côtière en Méditerranée, l&apos;activation du Mode
-          Premium, la gestion des points GPS (<code>data_points.json</code>) et l&apos;édition sur
-          Android (Acode / Spck Editor).
+          Guide commercial et technique (v1.0.0) : activation de licence PRO (<strong>89 €/an</strong>),
+          verrouillage matériel anti-piratage (<code>getDeviceFingerprint</code>), séparation
+          Free / PRO et gestion des points GPS (<code>data_points.json</code>).
         </p>
         <div class="actions">
           <a class="btn btn-primary" href="/?mode=guest">Ouvrir l&apos;application</a>
@@ -175,22 +175,22 @@
       </header>
 
       <section>
-        <h2>1. Démarrer en Mode Invité &amp; Activer le Mode Premium</h2>
+        <h2>1. Modèle Freemium (Free vs PRO) &amp; Verrouillage Matériel</h2>
         <ol>
           <li>
-            Ouvrez l&apos;application sur votre téléphone Android ou navigateur. Par défaut,
-            l&apos;interface s&apos;ouvre en <strong>Mode Invité</strong> (compas, carte sonar et
-            GPS de base gratuits).
+            <strong>Mode Free (Gratuit)</strong> : accès permanent au compas magnétique, à la carte
+            bathymétrique de base, à la passerelle NMEA 0183 et à la saisie GPS.
           </li>
           <li>
-            Si vous avez reçu un code d&apos;accès temporaire (format <code>MV-XXXX-XX</code>),
-            rendez-vous sur l&apos;onglet <strong>Bento</strong> dans la carte
-            <strong>Abonnement &amp; AISStream</strong>.
+            <strong>Activation Licence PRO (89 €/an)</strong> : saisissez votre clé
+            (<code>MV-[DURÉE]-[DATE]-[ID_UNIQUE]</code>) depuis le tableau <strong>Bento</strong>
+            ou dans <strong>Profil / Paramètres</strong>.
           </li>
           <li>
-            Saisissez votre code puis appuyez sur <strong>Activer</strong> : le passage en
-            <strong>Mode Premium</strong> et le déverrouillage d&apos;<strong>AISStream</strong>
-            s&apos;effectuent automatiquement.
+            <strong>Protection Anti-Piratage</strong> : lors de l&apos;activation,
+            <code>getDeviceFingerprint()</code> génère une empreinte unique de votre appareil et la
+            lie à votre licence dans <code>localStorage</code> et sur le registre serveur. La fonction
+            <code>checkAccess()</code> vérifie cette empreinte avant de débloquer les outils PRO.
           </li>
         </ol>
       </section>
@@ -199,22 +199,27 @@
         <h2>2. Enregistrer vos Coordonnées GPS &amp; Points d&apos;Intérêt</h2>
         <ul>
           <li>
-            <strong>Capture GPS 1-clic</strong> : appuyez sur
-            <em>Enregistrer ma position</em> pour capturer vos coordonnées sans saisie manuelle.
+            <strong>Capture GPS 1-clic ou bouton +</strong> : appuyez sur
+            <em>Enregistrer ma position</em> ou sur le bouton <strong>+</strong> dans l&apos;onglet
+            <strong>Nav</strong> pour ajouter un point sans quitter la page.
           </li>
           <li>
-            <strong>Saisie manuelle ou JSON</strong> : chaque point enregistré respecte le format
-            modulaire <code>data_points.json</code> (<code>nom</code>, <code>region</code>,
-            <code>lat</code>, <code>lon</code>, <code>note</code>) et reste mémorisé dans
+            <strong>Format standardisé POI_MED</strong> : chaque point enregistré respecte le format
+            <code>data_points.json</code> (<code>id</code>, <code>nom</code>, <code>region</code>,
+            <code>type</code>, <code>gps</code>, <code>updated_at</code>) et reste mémorisé dans
             <code>visionia_memoire</code>.
           </li>
         </ul>
         <pre>{
+  "id": "POI_MED_001",
   "nom": "Île Srigina",
   "region": "Golfe de Skikda",
+  "type": "mouillage",
   "lat": 36.9355,
   "lon": 6.8902,
-  "note": "Phare et passe nord-ouest, fond rocheux 18-32 m"
+  "gps": { "lat": 36.9355, "lon": 6.8902, "datum": "WGS84" },
+  "note": "Phare et passe nord-ouest, fond rocheux 18-32 m",
+  "updated_at": "2026-11-27T12:00:00Z"
 }</pre>
       </section>
 
@@ -228,20 +233,20 @@
       </section>
 
       <section>
-        <h2>4. Édition Modulaire sur Android (Acode / Spck Editor)</h2>
+        <h2>4. Configuration Externe (config.json) &amp; Édition Android</h2>
         <p>
-          Si vous travaillez depuis un dossier décompressé sur Android avec <strong>Acode</strong>
-          ou <strong>Spck Editor</strong> :
+          Les tarifs et coordonnées de support sont centralisés dans <code>config.json</code> pour
+          faciliter la maintenance :
         </p>
         <ul>
-          <li><code>data_points.json</code> : ajoutez ou modifiez vos points GPS (<code>nom</code>, <code>region</code>, <code>lat</code>, <code>lon</code>, <code>note</code>).</li>
-          <li><code>assets/guide.html</code> : mettez à jour ce guide client à tout moment sans toucher au code principal.</li>
-          <li><code>genererMotDePasse()</code> &amp; <code>genererCodeAcces()</code> : fonctions cryptographiques Web Crypto prêtes à l&apos;emploi dans le contrôleur JS.</li>
+          <li><code>config.json</code> : version <code>1.0.0</code>, tarif annuel PRO <code>89 €/an</code> et support <code>support@marina-visionnaire.com</code>.</li>
+          <li><code>getDeviceFingerprint()</code> &amp; <code>checkAccess()</code> : verrouillage matériel et séparation Free / PRO dans <code>renderTools()</code>.</li>
+          <li><code>data_points.json</code> &amp; <code>assets/guide.html</code> : points GPS et guide d&apos;activation autonomes.</li>
         </ul>
       </section>
 
       <section>
-        <h2>5. Offres &amp; Assistance Directe</h2>
+        <h2>5. Offres Commerciales &amp; Support Officiel</h2>
         <div class="grid">
           <div class="plan">
             <strong>1 mois — 20 €</strong>
@@ -252,17 +257,17 @@
             Idéal pour la saison estivale en Méditerranée.
           </div>
           <div class="plan">
-            <strong>1 an — 100 €</strong>
-            Licence annuelle complète avec mises à jour PWA continues.
+            <strong>PRO Annuel — 89 €/an</strong>
+            Licence annuelle complète liée à votre appareil avec mises à jour PWA continues.
           </div>
         </div>
         <p style="margin-top: 14px">
-          Contact direct : <strong>+213 6 97 29 60 59</strong> ·
-          <strong>belaid.mounir.40@gmail.com</strong>
+          Support licences : <strong>support@marina-visionnaire.com</strong> ·
+          <strong>+213 6 97 29 60 59</strong>
         </p>
       </section>
 
-      <footer>MarineVision AI · Marina Visionnaire Méditerranée · Document autonome hors-ligne</footer>
+      <footer>Marina Visionnaire v1.0.0 · MarineVision AI · support@marina-visionnaire.com</footer>
     </main>
   </body>
 </html>

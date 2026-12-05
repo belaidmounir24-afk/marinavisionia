@@ -18,6 +18,7 @@ export interface SecurizerResult {
   protectionScript: string;
   adminPoiScript: string;
   gpsJsonWriterScript: string;
+  uiPremiumScript: string;
 }
 
 export const SAMPLE_RAW_CODE_SNIPPET = `<!-- Extrait HTML / JS (Spck / Navigateur) à sécuriser et séparer -->
@@ -69,6 +70,23 @@ function ajouterPointGps(nom, lat, long) {
 }
 
 export { verifierAdminLocal, ajouterPointGps };`;
+
+export const SAMPLE_LOCKED_UI_SNIPPET = `// marine_card.js & ui_component.js — Code source actuel avec icônes cadenas (à rendre conditionnel)
+export function renderMarineCard(feature) {
+  const card = document.createElement('div');
+  card.className = 'marine-card';
+  const title = document.createElement('span');
+  title.textContent = feature.label;
+  const badge = document.createElement('span');
+  badge.className = 'lock-icon';
+  badge.textContent = '🔒 Premium';
+  card.append(title, badge);
+  return card;
+}
+
+export function renderUiToolbar(tools) {
+  return tools.map((t) => \`\${t.name} 🔒\`);
+}`;
 
 function extractScriptBlocks(raw: string): {
   htmlWithoutScripts: string;
@@ -245,6 +263,55 @@ export async function appendPointToVisioniaMemoireNode(fsPromises, pathModule, f
   store.points_gps.unshift(nextPoint);
   await fsPromises.writeFile(safePath, JSON.stringify(store, null, 2), 'utf8');
   return nextPoint;
+}`;
+}
+
+function buildConditionalPremiumUiModule(rawSource: string, mode: IntegrationMode): string {
+  const hasLockMarker = /🔒|<Lock\b|lock-icon|verrouill[ée]/i.test(rawSource);
+  const header =
+    mode === 'progressive'
+      ? '// patch-04-ui-premium.js — Remplacement conditionnel des cadenas via if (isPremium)'
+      : '// marine_card.js + ui_component.js — Logique conditionnelle if (isPremium) sans cadenas après activation';
+
+  return `${header}
+// Détection source /capture : ${hasLockMarker ? 'icônes cadenas (🔒 / <Lock>) repérées et remplacées' : 'gabarit conditionnel appliqué'}
+
+export function resolvePremiumState() {
+  const status = typeof localStorage !== 'undefined' ? localStorage.getItem('marina_premium_status') : null;
+  const boundFp = typeof localStorage !== 'undefined' ? localStorage.getItem('marina_device_fingerprint') : null;
+  const key = typeof localStorage !== 'undefined' ? localStorage.getItem('marina_premium_key') : null;
+  return status === 'active' && Boolean(key) && Boolean(boundFp);
+}
+
+// marine_card.js
+export function renderMarineCard(feature, isPremium = resolvePremiumState()) {
+  const card = document.createElement('div');
+  card.className = 'marine-card';
+
+  const title = document.createElement('span');
+  title.textContent = feature.label;
+
+  const badge = document.createElement('span');
+  if (isPremium || feature.tier === 'free') {
+    badge.className = 'status-unlocked';
+    badge.textContent = '🔓 Actif';
+  } else {
+    badge.className = 'lock-icon';
+    badge.textContent = '🔒 Premium';
+  }
+
+  card.append(title, badge);
+  return card;
+}
+
+// ui_component.js
+export function renderUiComponent(tools, isPremium = resolvePremiumState()) {
+  return tools.map((tool) => {
+    if (isPremium || tool.tier === 'free') {
+      return { ...tool, locked: false, icon: 'unlock', badgeText: 'Débloqué' };
+    }
+    return { ...tool, locked: true, icon: 'lock', badgeText: 'Premium (20 € / 50 € / 89 €)' };
+  });
 }`;
 }
 
@@ -490,6 +557,7 @@ export function ajouterPointInteret(nom, lat, long) {
 }`;
 
   const gpsJsonWriterScript = buildGpsJsonWriterModule(mode);
+  const uiPremiumScript = buildConditionalPremiumUiModule(source, mode);
 
   return {
     mode,
@@ -502,5 +570,6 @@ export function ajouterPointInteret(nom, lat, long) {
     protectionScript,
     adminPoiScript,
     gpsJsonWriterScript,
+    uiPremiumScript,
   };
 }

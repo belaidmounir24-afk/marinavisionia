@@ -1,85 +1,188 @@
 {
-  "schema": "marinevision.data_points/v1",
+  "schema": "marinevision.data_points/v2",
   "app": "MarineVision AI",
   "storage": "visionia_memoire",
-  "updated_at": "2026-11-26T19:22:00Z",
+  "updated_at": "2026-11-27T12:00:00Z",
   "points": [
     {
+      "id": "POI_MED_001",
       "nom": "Île Srigina",
       "region": "Golfe de Skikda",
+      "type": "mouillage",
       "lat": 36.9355,
       "lon": 6.8902,
-      "note": "Phare et passe nord-ouest, fond rocheux 18-32 m"
+      "gps": {
+        "lat": 36.9355,
+        "lon": 6.8902,
+        "datum": "WGS84"
+      },
+      "note": "Phare et passe nord-ouest, fond rocheux 18-32 m",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_002",
       "nom": "Rade de Stora",
       "region": "Golfe de Skikda",
+      "type": "mouillage",
       "lat": 36.9061,
       "lon": 6.8794,
-      "note": "Mouillage abrité par brise d'ouest, sonde 12-28 m"
+      "gps": {
+        "lat": 36.9061,
+        "lon": 6.8794,
+        "datum": "WGS84"
+      },
+      "note": "Mouillage abrité par brise d'ouest, sonde 12-28 m",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_003",
       "nom": "Cap de Fer",
       "region": "Golfe de Skikda",
+      "type": "danger",
       "lat": 37.0815,
-      "lon": 7.1720,
-      "note": "Pointe rocheuse, zone de garde geofence recommandée (800 m)"
+      "lon": 7.172,
+      "gps": {
+        "lat": 37.0815,
+        "lon": 7.172,
+        "datum": "WGS84"
+      },
+      "note": "Pointe rocheuse, zone de garde geofence recommandée (800 m)",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_004",
       "nom": "Port de Skikda",
       "region": "Golfe de Skikda",
+      "type": "navigation",
       "lat": 36.8856,
       "lon": 6.9125,
-      "note": "Passerelle principale, chenal d'accès et calibration GNSS"
+      "gps": {
+        "lat": 36.8856,
+        "lon": 6.9125,
+        "datum": "WGS84"
+      },
+      "note": "Passerelle principale, chenal d'accès et calibration GNSS",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_005",
       "nom": "Calanques de Marseille",
       "region": "Méditerranée Nord-Ouest",
+      "type": "mouillage",
       "lat": 43.2104,
       "lon": 5.4468,
-      "note": "Zone côtière protégée, navigation côtière et mouillage réglementé"
+      "gps": {
+        "lat": 43.2104,
+        "lon": 5.4468,
+        "datum": "WGS84"
+      },
+      "note": "Zone côtière protégée, navigation côtière et mouillage réglementé",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_006",
       "nom": "Archipel de La Maddalena",
       "region": "Sardaigne Nord",
+      "type": "navigation",
       "lat": 41.2167,
       "lon": 9.4061,
-      "note": "Passe des Bouches de Bonifacio, courants fréquents"
+      "gps": {
+        "lat": 41.2167,
+        "lon": 9.4061,
+        "datum": "WGS84"
+      },
+      "note": "Passe des Bouches de Bonifacio, courants fréquents",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_007",
       "nom": "Îles Lavezzi",
       "region": "Corse Sud",
+      "type": "danger",
       "lat": 41.3397,
       "lon": 9.2564,
-      "note": "Écueils granitiques, vigilance AISStream et sonde recommandées"
+      "gps": {
+        "lat": 41.3397,
+        "lon": 9.2564,
+        "datum": "WGS84"
+      },
+      "note": "Écueils granitiques, vigilance AISStream et sonde recommandées",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_008",
       "nom": "Cap Bon",
       "region": "Tunisie Nord-Est",
+      "type": "navigation",
       "lat": 37.0789,
       "lon": 11.0453,
-      "note": "Route hauturière Sicile-Tunisie, trafic commercial dense"
+      "gps": {
+        "lat": 37.0789,
+        "lon": 11.0453,
+        "datum": "WGS84"
+      },
+      "note": "Route hauturière Sicile-Tunisie, trafic commercial dense",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_009",
       "nom": "Îles Kornati",
       "region": "Mer Adriatique",
+      "type": "mouillage",
       "lat": 43.8056,
       "lon": 15.3236,
-      "note": "Archipel karstique, chenaux étroits multi-îlots"
+      "gps": {
+        "lat": 43.8056,
+        "lon": 15.3236,
+        "datum": "WGS84"
+      },
+      "note": "Archipel karstique, chenaux étroits multi-îlots",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_010",
       "nom": "Costa Brava",
       "region": "Catalogne",
+      "type": "peche",
       "lat": 41.8492,
       "lon": 3.1286,
-      "note": "Côte découpée, abris côtiers et ports de plaisance"
+      "gps": {
+        "lat": 41.8492,
+        "lon": 3.1286,
+        "datum": "WGS84"
+      },
+      "note": "Côte découpée, abris côtiers et ports de plaisance",
+      "updated_at": "2026-11-27T12:00:00Z"
     },
     {
+      "id": "POI_MED_011",
       "nom": "Al Hoceïma",
       "region": "Mer d'Alboran",
+      "type": "mouillage",
       "lat": 35.2517,
       "lon": -3.9372,
-      "note": "Baie abritée méditerranéenne, approches orientales dégagées"
+      "gps": {
+        "lat": 35.2517,
+        "lon": -3.9372,
+        "datum": "WGS84"
+      },
+      "note": "Baie abritée méditerranéenne, approches orientales dégagées",
+      "updated_at": "2026-11-27T12:00:00Z"
+    },
+    {
+      "id": "POI_MED_012",
+      "nom": "Crique des Calanques",
+      "region": "Méditerranée Nord-Ouest",
+      "type": "mouillage",
+      "lat": 43.214,
+      "lon": 5.441,
+      "gps": {
+        "lat": 43.214,
+        "lon": 5.441,
+        "datum": "WGS84"
+      },
+      "note": "Point GNSS configuré (config_gnss.json), mouillage côtier abrité",
+      "updated_at": "2026-11-27T12:00:00Z"
     }
   ]
 }

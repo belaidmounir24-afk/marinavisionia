@@ -16,6 +16,7 @@ import {
   MapPin,
   MapPinPlus,
   Navigation,
+  Plus,
   Search,
   Upload,
   X,
@@ -40,6 +41,14 @@ interface WaypointsNavViewProps {
   onChangeZone: (zoneId: NavigationZoneId) => void;
   onSaveCurrentPosition: () => void;
   onOpenManualPoint: () => void;
+  onAddManualPoint: (input: {
+    name: string;
+    lat: number;
+    lon: number;
+    depth: number;
+    category: WaypointCategory;
+    zoneId: NavigationZoneId;
+  }) => void;
   onViewOnMap: (id: string) => void;
   onActivateWaypoint: (id: string) => void;
   onEditWaypoint: (wp: Waypoint) => void;
@@ -69,6 +78,7 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
   onChangeZone,
   onSaveCurrentPosition,
   onOpenManualPoint,
+  onAddManualPoint,
   onViewOnMap,
   onActivateWaypoint,
   onEditWaypoint,
@@ -89,6 +99,12 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
   const [gpsOriginLon, setGpsOriginLon] = useState(VESSEL_LON);
   const [freeLatInput, setFreeLatInput] = useState(VESSEL_LAT.toFixed(4));
   const [freeLonInput, setFreeLonInput] = useState(VESSEL_LON.toFixed(4));
+  const [quickName, setQuickName] = useState('');
+  const [quickLat, setQuickLat] = useState('');
+  const [quickLon, setQuickLon] = useState('');
+  const [quickCategory, setQuickCategory] = useState<WaypointCategory>('anchor');
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickSavedMsg, setQuickSavedMsg] = useState<string | null>(null);
 
   const activeZone = useMemo(() => getNavigationZone(activeZoneId), [activeZoneId]);
 
@@ -167,6 +183,39 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
   const aiCount = useMemo(() => zoneWaypoints.filter((w) => w.aiDetected).length, [zoneWaypoints]);
   const manualCount = useMemo(() => zoneWaypoints.filter((w) => w.isManual).length, [zoneWaypoints]);
 
+  const handleSubmitQuickPoint = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = quickName.trim();
+    const parsedLat = parseFloat(quickLat.replace(',', '.'));
+    const parsedLon = parseFloat(quickLon.replace(',', '.'));
+    if (!cleanName) {
+      setQuickError('Saisissez un nom de point (ex: Calanque Est).');
+      return;
+    }
+    if (Number.isNaN(parsedLat) || parsedLat < -90 || parsedLat > 90) {
+      setQuickError('Latitude invalide (attendue entre -90 et 90, ex: 43.21).');
+      return;
+    }
+    if (Number.isNaN(parsedLon) || parsedLon < -180 || parsedLon > 180) {
+      setQuickError('Longitude invalide (attendue entre -180 et 180, ex: 5.44).');
+      return;
+    }
+
+    onAddManualPoint({
+      name: cleanName,
+      lat: parsedLat,
+      lon: parsedLon,
+      depth: 18,
+      category: quickCategory,
+      zoneId: activeZoneId,
+    });
+    setQuickError(null);
+    setQuickSavedMsg(`${cleanName} (${parsedLat.toFixed(2)}, ${parsedLon.toFixed(2)}) mémorisé`);
+    setQuickName('');
+    setQuickLat('');
+    setQuickLon('');
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Summary Strip with Dynamic Region Selector */}
@@ -215,6 +264,16 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenManualPoint}
+            aria-label="Ajouter un point (+)"
+            title="Ajouter un point GPS (+)"
+            className="w-10 h-10 rounded-full bg-[#00f2fe] hover:bg-[#6ff6ff] text-[#002022] flex items-center justify-center shadow-md shadow-[#00f2fe]/20 shrink-0 transition-colors"
+          >
+            <Plus className="w-5 h-5 stroke-[2.5]" />
+          </button>
+
           <button
             type="button"
             onClick={onSaveCurrentPosition}
@@ -268,6 +327,15 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
             <ArrowUpDown className="w-3.5 h-3.5" />
             <span>Distance {sortAsc ? '↑' : '↓'}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => onExport('XLSX')}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#40dcca]/50 text-xs font-semibold text-[#40dcca] whitespace-nowrap transition-colors"
+            title="Exporter directement les points au format Excel (/excel)"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Export Excel</span>
+          </button>
         </div>
       </div>
 
@@ -306,6 +374,108 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
                 <span>Ajouter point manuel</span>
               </button>
             </div>
+          </section>
+
+          {/* Inline Simplified Geographic Point Form (Nav + visionia_memoire) */}
+          <section
+            id="nav-quick-point-form"
+            className="rounded-xl bg-[#151c25] border border-[#40dcca]/35 p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MapPinPlus className="w-4 h-4 text-[#40dcca]" />
+                <h3 className="text-base font-semibold text-[#e0fdff]">
+                  Ajout Rapide Point GPS
+                </h3>
+              </div>
+              <span className="text-[10px] font-mono text-[#40dcca]">visionia_memoire</span>
+            </div>
+            <p className="text-xs text-[#9eb2b8] leading-relaxed">
+              Enregistrez directement un point géographique (Nom, Lat/Lon) dans Nav et la mémoire Marina Visionnaire.
+            </p>
+            <form onSubmit={handleSubmitQuickPoint} className="space-y-2.5">
+              <div>
+                <label htmlFor="quick-point-name" className="sr-only">
+                  Nom du point
+                </label>
+                <input
+                  id="quick-point-name"
+                  type="text"
+                  value={quickName}
+                  onChange={(e) => {
+                    setQuickName(e.target.value);
+                    setQuickError(null);
+                  }}
+                  placeholder="Nom du lieu (ex: Calanque Sormiou)"
+                  className="w-full bg-[#080f18] border border-[#3a494b] rounded-lg px-3 py-2 text-xs text-[#e0fdff] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="quick-point-lat" className="block text-[10px] font-mono text-[#9eb2b8] mb-1">
+                    Latitude
+                  </label>
+                  <input
+                    id="quick-point-lat"
+                    type="text"
+                    inputMode="decimal"
+                    value={quickLat}
+                    onChange={(e) => {
+                      setQuickLat(e.target.value);
+                      setQuickError(null);
+                    }}
+                    placeholder="43.21"
+                    className="w-full bg-[#080f18] border border-[#3a494b] rounded-lg px-2.5 py-2 text-xs font-mono text-[#00f2fe] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="quick-point-lon" className="block text-[10px] font-mono text-[#9eb2b8] mb-1">
+                    Longitude
+                  </label>
+                  <input
+                    id="quick-point-lon"
+                    type="text"
+                    inputMode="decimal"
+                    value={quickLon}
+                    onChange={(e) => {
+                      setQuickLon(e.target.value);
+                      setQuickError(null);
+                    }}
+                    placeholder="5.44"
+                    className="w-full bg-[#080f18] border border-[#3a494b] rounded-lg px-2.5 py-2 text-xs font-mono text-[#00f2fe] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="quick-point-cat" className="block text-[10px] font-mono text-[#9eb2b8] mb-1">
+                  Type de point
+                </label>
+                <select
+                  id="quick-point-cat"
+                  value={quickCategory}
+                  onChange={(e) => setQuickCategory(e.target.value as WaypointCategory)}
+                  className="w-full bg-[#080f18] border border-[#3a494b] rounded-lg px-2.5 py-2 text-xs text-[#e0fdff] focus:outline-none focus:border-[#00f2fe]"
+                >
+                  <option value="anchor">Mouillage / Port</option>
+                  <option value="fish">Banc de poissons / Pêche</option>
+                  <option value="wreck">Épave / Structure</option>
+                  <option value="restricted">Zone réglementée / Danger</option>
+                </select>
+              </div>
+              {quickError && (
+                <p className="text-[11px] text-[#ffb4ab]">{quickError}</p>
+              )}
+              {quickSavedMsg && !quickError && (
+                <p className="text-[11px] text-[#40dcca] font-mono">{quickSavedMsg}</p>
+              )}
+              <button
+                type="submit"
+                className="w-full py-2.5 px-4 rounded-lg bg-[#40dcca] hover:bg-[#6ff6ff] text-[#002022] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <MapPinPlus className="w-4 h-4" />
+                <span>Enregistrer dans Nav</span>
+              </button>
+            </form>
           </section>
 
           {/* Import CSV Module (Admin only) */}
@@ -478,25 +648,37 @@ export const WaypointsNavView: React.FC<WaypointsNavViewProps> = ({
             </div>
           </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#9eb2b8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher Stora, Cap de Fer, profondeur, type..."
-              className="w-full bg-[#080f18] border border-[#3a494b]/60 rounded-xl pl-10 pr-10 py-2.5 text-sm text-[#e0fdff] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                aria-label="Effacer la recherche"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9eb2b8] hover:text-[#e0fdff]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-[#9eb2b8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Rechercher Stora, Cap de Fer, profondeur, type..."
+                className="w-full bg-[#080f18] border border-[#3a494b]/60 rounded-xl pl-10 pr-10 py-2.5 text-sm text-[#e0fdff] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Effacer la recherche"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9eb2b8] hover:text-[#e0fdff]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenManualPoint}
+              aria-label="Ajouter un nouveau point d'intérêt (+)"
+              title="Ajouter un nouveau point (+)"
+              className="h-10 px-3.5 rounded-xl bg-[#40dcca] hover:bg-[#6ff6ff] text-[#002022] text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span className="hidden sm:inline">Ajouter</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">

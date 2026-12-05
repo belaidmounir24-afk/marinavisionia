@@ -6,6 +6,17 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import {
+  getConfiguredAdminCode,
+  hashAdminCode,
+  isValidAdminCodeFormat,
+  loadAuthConfig,
+  signAdminSession,
+  verifyAdminSession,
+  verifyConfigAccessibility,
+  verifyHashedAdminCode,
+  verifyPlaintextConstantTime,
+} from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +26,6 @@ const SESSION_SECRET: Buffer = process.env.SESSION_SECRET
   ? crypto.createHash('sha256').update(process.env.SESSION_SECRET).digest()
   : crypto.randomBytes(32);
 
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -32,71 +42,16 @@ interface RateBucket {
 let claimedPinHash: PinRecord | null = null;
 const authAttemptsByIp = new Map<string, RateBucket>();
 
-function getEnvAdminPin(): string {
-  return (process.env.ADMIN_ACCESS_CODE || process.env.ADMIN_PIN || '').trim();
-}
-
-const ADMIN_CODE_REGEX = /^[A-Za-z0-9_-]{4,32}$/;
-
-function hashPinWithSalt(pin: string, salt: Buffer): Buffer {
-  return crypto.scryptSync(pin, salt, 64);
-}
-
-function verifySecretConstantTime(candidate: string, expected: string): boolean {
-  const a = crypto.createHash('sha256').update(candidate).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-function signAdminToken(): { token: string; expiresAt: number } {
-  const now = Date.now();
-  const expiresAt = now + TOKEN_TTL_MS;
-  const payloadObj = { role: 'admin', iat: now, exp: expiresAt };
-  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
-  return { token: `${payloadB64}.${sig}`, expiresAt };
-}
-
-function verifyAdminToken(authHeader?: string): boolean {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
-  const rawToken = authHeader.slice(7).trim();
-  const dotIdx = rawToken.indexOf('.');
-  if (dotIdx <= 0) return false;
-  const payloadB64 = rawToken.slice(0, dotIdx);
-  const sigB64 = rawToken.slice(dotIdx + 1);
-  if (!payloadB64 || !sigB64) return false;
-
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(payloadB64)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sigB64, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return false;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-      role?: string;
-      exp?: number;
-    };
-    return parsed.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
-  } catch {
-    return false;
-  }
-}
-
 function checkRateLimit(req: Request, res: Response): boolean {
+  const cfg = loadAuthConfig();
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
   const bucket = authAttemptsByIp.get(ip);
   if (!bucket || now > bucket.resetAt) {
-    authAttemptsByIp.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    authAttemptsByIp.set(ip, { count: 1, resetAt: now + cfg.rateLimitWindowMs });
     return true;
   }
-  if (bucket.count >= 8) {
+  if (bucket.count >= cfg.maxAttempts) {
     res.status(429).json({
       error: 'Trop de tentatives. Réessayez dans quelques minutes.',
     });
@@ -107,7 +62,7 @@ function checkRateLimit(req: Request, res: Response): boolean {
 }
 
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (!verifyAdminToken(req.headers.authorization)) {
+  if (!verifyAdminSession(req.headers.authorization, SESSION_SECRET)) {
     res.status(401).json({
       error: 'Session Administrateur requise (5 clics sur le logo + code administrateur).',
     });
@@ -120,60 +75,125 @@ async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const p = req.path.toLowerCase();
+    if (
+      p === '/config.json' ||
+      p === '/auth.js' ||
+      p === '/server.ts' ||
+      p.startsWith('/.env') ||
+      p.startsWith('/data/')
+    ) {
+      res.status(404).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
   });
 
+  app.get('/api/config/public', (_req: Request, res: Response) => {
+    try {
+      const cfgPath = path.resolve(__dirname, 'config.json');
+      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        app?: string;
+        version?: string;
+        support?: { email?: string; phone?: string };
+        monetization?: {
+          currency?: string;
+          pro_annual_eur?: number;
+          pro_label?: string;
+          plans?: Array<{ id: string; label: string; price_eur: number; billing_cycle: string }>;
+        };
+      };
+      res.json({
+        app: raw.app || 'Marina Visionnaire',
+        version: raw.version || '1.0.0',
+        support: {
+          email: raw.support?.email || 'support@marina-visionnaire.com',
+          phone: raw.support?.phone || '+213 6 97 29 60 59',
+        },
+        monetization: {
+          currency: raw.monetization?.currency || 'EUR',
+          pro_annual_eur: Number(raw.monetization?.pro_annual_eur) || 89,
+          pro_label: raw.monetization?.pro_label || 'PRO · 89 €/an',
+          plans: Array.isArray(raw.monetization?.plans) ? raw.monetization.plans : [],
+        },
+      });
+    } catch {
+      res.json({
+        app: 'Marina Visionnaire',
+        version: '1.0.0',
+        support: {
+          email: 'support@marina-visionnaire.com',
+          phone: '+213 6 97 29 60 59',
+        },
+        monetization: {
+          currency: 'EUR',
+          pro_annual_eur: 89,
+          pro_label: 'PRO · 89 €/an',
+          plans: [],
+        },
+      });
+    }
+  });
+
   app.get('/api/admin/status', (req: Request, res: Response) => {
-    const envPin = getEnvAdminPin();
+    const envPin = getConfiguredAdminCode();
     const configured = Boolean(envPin || claimedPinHash);
     const source = envPin ? 'env' : claimedPinHash ? 'claimed' : 'unconfigured';
-    const unlocked = verifyAdminToken(req.headers.authorization);
-    res.json({ configured, source, unlocked });
+    const unlocked = verifyAdminSession(req.headers.authorization, SESSION_SECRET);
+    const configCheck = verifyConfigAccessibility();
+    res.json({
+      configured,
+      source,
+      unlocked,
+      role: configCheck.role,
+      configAccessible: configCheck.accessible,
+    });
   });
 
   app.post('/api/admin/setup', (req: Request, res: Response) => {
     if (!checkRateLimit(req, res)) return;
-    if (getEnvAdminPin() || claimedPinHash) {
+    if (getConfiguredAdminCode() || claimedPinHash) {
       res.status(403).json({
         error: 'Le code administrateur est déjà configuré.',
       });
       return;
     }
     const rawPin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
-    if (!ADMIN_CODE_REGEX.test(rawPin)) {
+    if (!isValidAdminCodeFormat(rawPin)) {
       res.status(400).json({
         error: 'Le code administrateur doit contenir 4 à 32 caractères (chiffres, lettres, - ou _).',
       });
       return;
     }
     const salt = crypto.randomBytes(16);
-    const hash = hashPinWithSalt(rawPin, salt);
+    const hash = hashAdminCode(rawPin, salt);
     claimedPinHash = { salt, hash };
-    const session = signAdminToken();
+    const session = signAdminSession(SESSION_SECRET);
     res.status(201).json({ ok: true, ...session });
   });
 
   app.post('/api/admin/unlock', (req: Request, res: Response) => {
     if (!checkRateLimit(req, res)) return;
     const rawPin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
-    if (!ADMIN_CODE_REGEX.test(rawPin)) {
+    if (!isValidAdminCodeFormat(rawPin)) {
       res.status(400).json({
         error: 'Code administrateur invalide (4 à 32 caractères alphanumériques).',
       });
       return;
     }
 
-    const envPin = getEnvAdminPin();
+    const envPin = getConfiguredAdminCode();
     let valid = false;
 
     if (envPin) {
-      valid = verifySecretConstantTime(rawPin, envPin);
+      valid = verifyPlaintextConstantTime(rawPin, envPin);
     } else if (claimedPinHash) {
-      const candidateHash = hashPinWithSalt(rawPin, claimedPinHash.salt);
-      valid =
-        candidateHash.length === claimedPinHash.hash.length &&
-        crypto.timingSafeEqual(candidateHash, claimedPinHash.hash);
+      valid = verifyHashedAdminCode(rawPin, claimedPinHash.salt, claimedPinHash.hash);
     } else {
       res.status(409).json({
         error: 'Aucun code administrateur configuré. Définissez-le d’abord.',
@@ -186,7 +206,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const session = signAdminToken();
+    const session = signAdminSession(SESSION_SECRET);
     res.json({ ok: true, ...session });
   });
 
@@ -280,27 +300,55 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // --- Temporary Guest Access Codes (MV-XXXX-XX) JSON Backend ---
+  // --- Temporary Guest & Studio Pro Access Keys JSON Backend ---
   const ACCESS_CODES_DIR = path.resolve(__dirname, 'data');
   const ACCESS_CODES_FILE = path.join(ACCESS_CODES_DIR, 'access_codes.json');
-  const ACCESS_CODE_PATTERN = /^MV-\d{4}-[A-Z0-9]{2}$/;
+  const ACCESS_CODE_PATTERN =
+    /^MV-(?:(?:1M|3M|1Y)-\d{8}-[A-Z0-9]{4,6}|(?:1M|3M|12M)-\d{2}-[A-Z0-9]{6}|\d{4}-[A-Z0-9]{2}|[A-Z0-9]{1,4}-\d{4})$/;
   const ACCESS_CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   interface StoredAccessCode {
     code: string;
     tier: 'monthly' | 'quarterly' | 'annual';
+    format?: 'dated' | 'studio_pro' | 'short';
     createdAt: string;
     expiresAt: string;
     usedAt: string | null;
     status: 'active' | 'used' | 'expired';
+    deviceFingerprint?: string | null;
   }
 
-  function genererCodeAcces(existing: Set<string>): string {
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      const digits = String(crypto.randomInt(0, 10000)).padStart(4, '0');
-      const c1 = ACCESS_CODE_ALPHA[crypto.randomInt(0, ACCESS_CODE_ALPHA.length)];
-      const c2 = ACCESS_CODE_ALPHA[crypto.randomInt(0, ACCESS_CODE_ALPHA.length)];
-      const candidate = `MV-${digits}-${c1}${c2}`;
+  function genererCodeAcces(
+    existing: Set<string>,
+    format: 'dated' | 'short' | 'studio_pro' = 'dated',
+    tier: 'monthly' | 'quarterly' | 'annual' = 'annual'
+  ): string {
+    const now = new Date();
+    const yearTag = String(now.getUTCFullYear()).slice(-2);
+    const dateStamp = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
+    const datedTierTag = tier === 'monthly' ? '1M' : tier === 'quarterly' ? '3M' : '1Y';
+    const studioTierTag = tier === 'monthly' ? '1M' : tier === 'quarterly' ? '3M' : '12M';
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      let candidate = '';
+      if (format === 'dated') {
+        let uid = '';
+        for (let i = 0; i < 4; i += 1) {
+          uid += ACCESS_CODE_ALPHA[crypto.randomInt(0, ACCESS_CODE_ALPHA.length)];
+        }
+        candidate = `MV-${datedTierTag}-${dateStamp}-${uid}`;
+      } else if (format === 'studio_pro') {
+        let suffix = '';
+        for (let i = 0; i < 6; i += 1) {
+          suffix += ACCESS_CODE_ALPHA[crypto.randomInt(0, ACCESS_CODE_ALPHA.length)];
+        }
+        candidate = `MV-${studioTierTag}-${yearTag}-${suffix}`;
+      } else {
+        const digits = String(crypto.randomInt(0, 10000)).padStart(4, '0');
+        const c1 = ACCESS_CODE_ALPHA[crypto.randomInt(0, ACCESS_CODE_ALPHA.length)];
+        const c2 = ACCESS_CODE_ALPHA[crypto.randomInt(0, ACCESS_CODE_ALPHA.length)];
+        candidate = `MV-${digits}-${c1}${c2}`;
+      }
       if (!existing.has(candidate)) {
         return candidate;
       }
@@ -350,9 +398,18 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/access-codes/generate', requireAdmin, (req: Request, res: Response) => {
-    const rawTier = typeof req.body?.tier === 'string' ? req.body.tier.trim() : 'monthly';
+    const rawTier = typeof req.body?.tier === 'string' ? req.body.tier.trim() : 'annual';
     const tier: 'monthly' | 'quarterly' | 'annual' =
-      rawTier === 'quarterly' ? 'quarterly' : rawTier === 'annual' ? 'annual' : 'monthly';
+      rawTier === 'quarterly' ? 'quarterly' : rawTier === 'monthly' ? 'monthly' : 'annual';
+    const format: 'dated' | 'short' | 'studio_pro' =
+      req.body?.format === 'short'
+        ? 'short'
+        : req.body?.format === 'studio_pro'
+          ? 'studio_pro'
+          : 'dated';
+    const rawCount = Number(req.body?.count);
+    const count =
+      Number.isFinite(rawCount) && rawCount >= 1 && rawCount <= 10 ? Math.round(rawCount) : 1;
     const rawDays = Number(req.body?.validDays);
     const validDays =
       Number.isFinite(rawDays) && rawDays >= 1 && rawDays <= 365
@@ -365,27 +422,32 @@ async function startServer(): Promise<void> {
 
     const existingList = readAccessCodesStore();
     const existingSet = new Set(existingList.map((c) => c.code));
-    const code = genererCodeAcces(existingSet);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + validDays * 24 * 60 * 60 * 1000);
+    const created: StoredAccessCode[] = [];
 
-    const record: StoredAccessCode = {
-      code,
-      tier,
-      createdAt: now.toISOString(),
-      expiresAt: expiresAt.toISOString(),
-      usedAt: null,
-      status: 'active',
-    };
+    for (let i = 0; i < count; i += 1) {
+      const code = genererCodeAcces(existingSet, format, tier);
+      existingSet.add(code);
+      created.push({
+        code,
+        tier,
+        format,
+        createdAt: now.toISOString(),
+        expiresAt: expiresAt.toISOString(),
+        usedAt: null,
+        status: 'active',
+      });
+    }
 
-    writeAccessCodesStore([record, ...existingList]);
-    res.status(201).json({ ok: true, record });
+    writeAccessCodesStore([...created, ...existingList]);
+    res.status(201).json({ ok: true, record: created[0], records: created });
   });
 
   app.delete('/api/access-codes/:code', requireAdmin, (req: Request, res: Response) => {
     const target = String(req.params.code || '').trim().toUpperCase();
     if (!ACCESS_CODE_PATTERN.test(target)) {
-      res.status(400).json({ error: 'Format de code invalide (MV-XXXX-XX attendu).' });
+      res.status(400).json({ error: 'Format de code invalide.' });
       return;
     }
     const existingList = readAccessCodesStore();
@@ -401,10 +463,15 @@ async function startServer(): Promise<void> {
   app.post('/api/access-codes/verify', (req: Request, res: Response) => {
     if (!checkRateLimit(req, res)) return;
     const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const rawFp =
+      typeof req.body?.deviceFingerprint === 'string'
+        ? req.body.deviceFingerprint.trim().toUpperCase().slice(0, 32)
+        : '';
+    const deviceFingerprint = /^MV-FP-[A-Z0-9]{6,20}$/.test(rawFp) ? rawFp : null;
     if (!ACCESS_CODE_PATTERN.test(rawCode)) {
       res.status(400).json({
         valid: false,
-        error: 'Format invalide. Saisissez un code au format MV-XXXX-XX.',
+        error: 'Format invalide (MV-[DURÉE]-[DATE]-[ID_UNIQUE], MV-12M-26-XXXXXX ou MV-XXXX-XX).',
       });
       return;
     }
@@ -439,7 +506,7 @@ async function startServer(): Promise<void> {
     }
 
     const usedAt = new Date().toISOString();
-    codes[idx] = { ...match, status: 'used', usedAt };
+    codes[idx] = { ...match, status: 'used', usedAt, deviceFingerprint };
     writeAccessCodesStore(codes);
 
     res.json({
@@ -448,6 +515,7 @@ async function startServer(): Promise<void> {
       tier: match.tier,
       expiresAt: match.expiresAt,
       usedAt,
+      deviceFingerprint,
     });
   });
 
@@ -456,11 +524,19 @@ async function startServer(): Promise<void> {
   const DATA_POINTS_PUBLIC_FILE = path.resolve(__dirname, 'public', 'data_points.json');
 
   interface StoredDataPoint {
+    id: string;
     nom: string;
     region: string;
+    type: 'mouillage' | 'peche' | 'danger' | 'navigation';
     lat: number;
     lon: number;
+    gps: {
+      lat: number;
+      lon: number;
+      datum: 'WGS84';
+    };
     note: string;
+    updated_at: string;
   }
 
   function readDataPointsStore(): StoredDataPoint[] {
@@ -468,10 +544,37 @@ async function startServer(): Promise<void> {
       try {
         if (!fs.existsSync(candidate)) continue;
         const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
-          points?: StoredDataPoint[];
+          points?: Array<Partial<StoredDataPoint>>;
         };
         if (parsed && Array.isArray(parsed.points)) {
-          return parsed.points;
+          return parsed.points.map((item, index) => {
+            const lat = Number(item.lat) || 0;
+            const lon = Number(item.lon) || 0;
+            return {
+              id:
+                typeof item.id === 'string' && item.id.trim()
+                  ? item.id.trim()
+                  : `POI_MED_${String(index + 1).padStart(3, '0')}`,
+              nom: String(item.nom || `POI ${index + 1}`),
+              region: String(item.region || 'Méditerranée'),
+              type:
+                item.type === 'peche' || item.type === 'danger' || item.type === 'navigation'
+                  ? item.type
+                  : 'mouillage',
+              lat,
+              lon,
+              gps: {
+                lat,
+                lon,
+                datum: 'WGS84',
+              },
+              note: String(item.note || ''),
+              updated_at:
+                typeof item.updated_at === 'string' && item.updated_at.trim()
+                  ? item.updated_at
+                  : new Date().toISOString(),
+            };
+          });
         }
       } catch {
         // try next source
@@ -486,7 +589,7 @@ async function startServer(): Promise<void> {
       DATA_POINTS_RUNTIME_FILE,
       JSON.stringify(
         {
-          schema: 'marinevision.data_points/v1',
+          schema: 'marinevision.data_points/v2',
           app: 'MarineVision AI',
           storage: 'visionia_memoire',
           updated_at: new Date().toISOString(),
@@ -501,7 +604,7 @@ async function startServer(): Promise<void> {
 
   app.get('/api/data-points', (_req: Request, res: Response) => {
     res.json({
-      schema: 'marinevision.data_points/v1',
+      schema: 'marinevision.data_points/v2',
       points: readDataPointsStore(),
     });
   });
@@ -509,8 +612,9 @@ async function startServer(): Promise<void> {
   app.post('/api/data-points', requireAdmin, (req: Request, res: Response) => {
     const rawPoint = req.body?.point;
     const rawList = req.body?.points;
+    const existing = readDataPointsStore();
 
-    const sanitizePoint = (item: unknown): StoredDataPoint | null => {
+    const sanitizePoint = (item: unknown, idxOffset = 0): StoredDataPoint | null => {
       if (!item || typeof item !== 'object') return null;
       const obj = item as Record<string, unknown>;
       const nom = typeof obj.nom === 'string' ? obj.nom.trim().slice(0, 120) : '';
@@ -522,39 +626,68 @@ async function startServer(): Promise<void> {
       const lon = Number(obj.lon);
       const note =
         typeof obj.note === 'string' ? obj.note.trim().slice(0, 300) : 'Point enregistré';
-      if (!nom || !Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+      const rawType = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : 'mouillage';
+      const type: StoredDataPoint['type'] =
+        rawType === 'peche' || rawType === 'danger' || rawType === 'navigation'
+          ? rawType
+          : 'mouillage';
+      if (
+        !nom ||
+        !Number.isFinite(lat) ||
+        lat < -90 ||
+        lat > 90 ||
+        !Number.isFinite(lon) ||
+        lon < -180 ||
+        lon > 180
+      ) {
         return null;
       }
+      const cleanLat = Number(lat.toFixed(5));
+      const cleanLon = Number(lon.toFixed(5));
+      const id =
+        typeof obj.id === 'string' && /^POI_MED_[A-Z0-9_]+$/i.test(obj.id.trim())
+          ? obj.id.trim().toUpperCase()
+          : `POI_MED_${String(existing.length + 1 + idxOffset).padStart(3, '0')}`;
+
       return {
+        id,
         nom,
         region,
-        lat: Number(lat.toFixed(5)),
-        lon: Number(lon.toFixed(5)),
+        type,
+        lat: cleanLat,
+        lon: cleanLon,
+        gps: {
+          lat: cleanLat,
+          lon: cleanLon,
+          datum: 'WGS84',
+        },
         note,
+        updated_at: new Date().toISOString(),
       };
     };
 
     if (Array.isArray(rawList)) {
-      const cleaned = rawList.map(sanitizePoint).filter((p): p is StoredDataPoint => p !== null);
+      const cleaned = rawList
+        .map((item, idx) => sanitizePoint(item, idx))
+        .filter((p): p is StoredDataPoint => p !== null);
       writeDataPointsStore(cleaned);
       res.json({ ok: true, count: cleaned.length, points: cleaned });
       return;
     }
 
-    const single = sanitizePoint(rawPoint);
+    const single = sanitizePoint(rawPoint, 0);
     if (!single) {
       res.status(400).json({ error: 'Point GPS invalide (nom, lat, lon requis).' });
       return;
     }
 
-    const current = readDataPointsStore();
-    const existingIdx = current.findIndex(
+    const existingIdx = existing.findIndex(
       (p) => p.nom.toLowerCase() === single.nom.toLowerCase()
     );
     const next =
       existingIdx >= 0
-        ? current.map((p, idx) => (idx === existingIdx ? single : p))
-        : [single, ...current];
+        ? existing.map((p, idx) => (idx === existingIdx ? { ...single, id: p.id } : p))
+        : [single, ...existing];
     writeDataPointsStore(next);
     res.status(201).json({ ok: true, point: single, count: next.length });
   });

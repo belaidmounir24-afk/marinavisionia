@@ -13,6 +13,7 @@ import {
 import {
   analyzeAndSplitAdminPoiCode,
   IntegrationMode,
+  SAMPLE_LOCKED_UI_SNIPPET,
   SAMPLE_MAIN_JS_SNIPPET,
   SAMPLE_RAW_CODE_SNIPPET,
   SecurizerResult,
@@ -24,7 +25,7 @@ interface CaptureCodePanelProps {
   onLog: (tag: string, source: string, detail: string) => void;
 }
 
-type OutputTab = 'client' | 'protection' | 'admin' | 'gps';
+type OutputTab = 'client' | 'protection' | 'admin' | 'gps' | 'ui_premium';
 
 export const CaptureCodePanel: React.FC<CaptureCodePanelProps> = ({
   adminToken,
@@ -141,7 +142,9 @@ export const CaptureCodePanel: React.FC<CaptureCodePanelProps> = ({
         ? result.protectionScript
         : outputTab === 'admin'
           ? result.adminPoiScript
-          : result.gpsJsonWriterScript;
+          : outputTab === 'gps'
+            ? result.gpsJsonWriterScript
+            : result.uiPremiumScript;
 
   const isProgressive = (result?.mode || integrationMode) === 'progressive';
   const activeFileName =
@@ -157,9 +160,13 @@ export const CaptureCodePanel: React.FC<CaptureCodePanelProps> = ({
           ? isProgressive
             ? 'patch-02b-admin-poi-guard.js'
             : 'admin-poi-module.js'
-          : isProgressive
-            ? 'patch-03-gps-json.js'
-            : 'visionia-gps-writer.js';
+          : outputTab === 'gps'
+            ? isProgressive
+              ? 'patch-03-gps-json.js'
+              : 'visionia-gps-writer.js'
+            : isProgressive
+              ? 'patch-04-ui-premium.js'
+              : 'marine_card_ui_component.js';
 
   const handleDownloadActiveFile = () => {
     if (!activeContent) return;
@@ -279,6 +286,17 @@ export const CaptureCodePanel: React.FC<CaptureCodePanelProps> = ({
               className="text-[11px] font-mono text-[#00f2fe] hover:underline"
             >
               Exemple HTML + POI
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRawCode(SAMPLE_LOCKED_UI_SNIPPET);
+                setOutputTab('ui_premium');
+                setOcrError(null);
+              }}
+              className="text-[11px] font-mono text-[#ffba38] hover:underline"
+            >
+              Exemple cadenas UI (marine_card.js)
             </button>
           </div>
         </div>
@@ -412,6 +430,17 @@ export const CaptureCodePanel: React.FC<CaptureCodePanelProps> = ({
                   }`}
                 >
                   4. JSON GPS (lat/long)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOutputTab('ui_premium')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                    outputTab === 'ui_premium'
+                      ? 'bg-[#ffba38] text-[#002022] font-bold'
+                      : 'text-[#9eb2b8] hover:text-[#e0fdff]'
+                  }`}
+                >
+                  5. UI if (isPremium)
                 </button>
               </div>
 

@@ -132,9 +132,9 @@ export interface TrackPoint {
 export interface McpPointSummary {
   id: string;
   name: string;
-  lat: number;
-  long: number;
-  gps?: {
+  lat?: number;
+  long?: number;
+  gps: {
     lat: number;
     lon: number;
     datum: 'WGS84';
@@ -147,6 +147,8 @@ export interface ProjectContactConfig {
   organization: string;
   phone: string;
   email: string;
+  supportEmail?: string;
+  version?: string;
   region: string;
 }
 
@@ -262,6 +264,7 @@ export interface ManualLicenseRecord {
   status: 'active' | 'none';
   activatedAt: string;
   storedIn: 'visionia_memoire';
+  deviceFingerprint?: string;
 }
 
 export interface McpConfig {

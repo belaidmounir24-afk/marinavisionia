@@ -103,6 +103,11 @@ interface AgentMcpViewProps {
   onExportMedPoisJson: () => void;
   onExportLieuxNavJson: () => void;
   onExportDataPointsJson: () => void;
+  onExportPointsMedJson: () => void;
+  onExportConfigGnssJson: () => void;
+  onTestGpsExportIntegrity: () => { valid: boolean; summary: string };
+  onDownloadTermuxIndex: () => void;
+  onDownloadTermuxMainPy: () => void;
   onOpenGuideClient: () => void;
   onExportPdf: () => void;
   onIndexRagDatabase: () => void;
@@ -157,7 +162,7 @@ const PRESET_COMMANDS = [
   '/set_mode --guest',
   '/share_app',
   '/gen_qrcode',
-  '/memoire --note "Validation Marina Visionnaire · Mode Invité & PWA"',
+  '/memoire --note "Marina Visionnaire v1.0.0 · PRO 89€/an · getDeviceFingerprint() · checkAccess() · Free vs PRO · support@marina-visionnaire.com"',
   '/pdf',
   '/excel',
   '/set_zone --zone "skikda"',
@@ -190,6 +195,11 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
   onExportMedPoisJson,
   onExportLieuxNavJson,
   onExportDataPointsJson,
+  onExportPointsMedJson,
+  onExportConfigGnssJson,
+  onTestGpsExportIntegrity,
+  onDownloadTermuxIndex,
+  onDownloadTermuxMainPy,
   onOpenGuideClient,
   onExportPdf,
   onIndexRagDatabase,
@@ -232,6 +242,8 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
     '/set_mode --guest'
   );
   const [actionGuideTab, setActionGuideTab] = useState<
+    | 'studio-pro'
+    | 'termux'
     | 'structuration'
     | 'access-codes'
     | 'capture'
@@ -248,7 +260,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
     | 'gps-l5'
     | 'gnss'
     | 'skikda'
-  >('structuration');
+  >('studio-pro');
 
   React.useEffect(() => {
     if (!focusCaptureSignal) return;
@@ -287,7 +299,9 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
             </h2>
             <p className="text-xs font-mono text-[#9eb2b8]">
               marine_tools_config.json · {tracker.sensor_id} ({tracker.sampling_rate}) ·{' '}
-              {hasAccess('ais_stream', tools) ? 'AISStream déverrouillé' : 'AISStream verrouillé'}
+              {hasAccess('ais_stream', tools, manualLicense)
+                ? 'AISStream déverrouillé'
+                : 'AISStream verrouillé'}
             </p>
           </div>
         </div>
@@ -385,6 +399,28 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[#9eb2b8]">Actions MCP recommandées</span>
                 <div className="flex flex-wrap items-center gap-1 bg-[#080f18] p-0.5 rounded-lg border border-[#3a494b]/50">
+                  <button
+                    type="button"
+                    onClick={() => setActionGuideTab('studio-pro')}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                      actionGuideTab === 'studio-pro'
+                        ? 'bg-[#00f2fe] text-[#002022] font-semibold'
+                        : 'text-[#9eb2b8] hover:text-[#e0fdff]'
+                    }`}
+                  >
+                    Studio Pro &amp; Clés
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActionGuideTab('termux')}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                      actionGuideTab === 'termux'
+                        ? 'bg-[#00f2fe] text-[#002022] font-semibold'
+                        : 'text-[#9eb2b8] hover:text-[#e0fdff]'
+                    }`}
+                  >
+                    Termux &amp; FastAPI
+                  </button>
                   <button
                     type="button"
                     onClick={() => setActionGuideTab('structuration')}
@@ -564,7 +600,180 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                 </div>
               </div>
 
-              {actionGuideTab === 'structuration' ? (
+              {actionGuideTab === 'studio-pro' ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenNavView();
+                        window.setTimeout(() => {
+                          document
+                            .getElementById('nav-quick-point-form')
+                            ?.scrollIntoView({ behavior: 'smooth' });
+                        }, 120);
+                      }}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#00f2fe]/45 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#00f2fe]">
+                          1. Bouton + &amp; Saisie Nav
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Ajouter un point dans Nav &amp; visionia_memoire
+                        </div>
+                      </div>
+                      <MapPinPlus className="w-4 h-4 text-[#00f2fe] shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        document
+                          .getElementById('access-codes-panel')
+                          ?.scrollIntoView({ behavior: 'smooth' })
+                      }
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#40dcca]/45 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#40dcca]">
+                          2. Clés MV-[DURÉE]-[DATE]-[ID]
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Validation hybride JS + JSON · 5 codes test
+                        </div>
+                      </div>
+                      <KeyRound className="w-4 h-4 text-[#40dcca] shrink-0" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={onExportDataPointsJson}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#3a494b]/60 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#ffba38]">
+                          3. Standard data_points.json
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Exporter POI_MED_001 (WGS84 + ISO-8601)
+                        </div>
+                      </div>
+                      <FileJson className="w-4 h-4 text-[#ffba38] shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmd =
+                          '/memoire --note "Marina Visionnaire : POI_MED standardisés, clés MV-[DURÉE]-[DATE]-[ID], modal Activer mon accès Premium"';
+                        setCmdInput(cmd);
+                        onExecuteCommand(cmd);
+                      }}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#40dcca]/45 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#40dcca]">
+                          4. Mémoriser (/memoire)
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Persister la structure dans visionia_memoire
+                        </div>
+                      </div>
+                      <Database className="w-4 h-4 text-[#40dcca] shrink-0" />
+                    </button>
+                  </div>
+                </div>
+              ) : actionGuideTab === 'termux' ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={onDownloadTermuxIndex}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#00f2fe]/45 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#00f2fe]">
+                          Priorité haute · 1. index.html (Carte + POST)
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Carte Méditerranée &amp; formulaire ~/marine_app
+                        </div>
+                      </div>
+                      <Globe className="w-4 h-4 text-[#00f2fe] shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onExportPointsMedJson}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#40dcca]/45 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#40dcca]">
+                          Priorité haute · 2. points_mediterranee.json
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Données test (Calanque de Sormiou, Skikda...)
+                        </div>
+                      </div>
+                      <FileJson className="w-4 h-4 text-[#40dcca] shrink-0" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={onDownloadTermuxMainPy}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#3a494b]/60 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#ffba38]">
+                          FastAPI · main.py (uvicorn :8000)
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          GET/POST /points · Swagger /docs sur Android
+                        </div>
+                      </div>
+                      <FileCode2 className="w-4 h-4 text-[#ffba38] shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmd =
+                          '/memoire --note "Configuration Android Termux + FastAPI (uvicorn port 8000, ~/marine_app, Calanque de Sormiou, points_mediterranee.json)"';
+                        setCmdInput(cmd);
+                        onExecuteCommand(cmd);
+                      }}
+                      className="p-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#40dcca]/45 flex items-center justify-between gap-2 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#40dcca]">
+                          Priorité moyenne · 3. /memoire
+                        </div>
+                        <div className="text-[11px] text-[#9eb2b8] break-words">
+                          Sauvegarder la config Android/Termux
+                        </div>
+                      </div>
+                      <Database className="w-4 h-4 text-[#40dcca] shrink-0" />
+                    </button>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-[#080f18] border border-[#3a494b]/50 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#9eb2b8]">
+                    <span>uvicorn main:app --reload --host 0.0.0.0 --port 8000</span>
+                    <a
+                      href="/assets/termux-carte.html"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#00f2fe] hover:underline"
+                    >
+                      Tester la carte HTML ↗
+                    </a>
+                  </div>
+                </div>
+              ) : actionGuideTab === 'structuration' ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
@@ -889,7 +1098,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                     type="button"
                     onClick={() => {
                       const cmd =
-                        '/memoire --note "Contexte MarineVision AI validé : +213 6 97 29 60 59 · belaid.mounir.40@gmail.com · 20€/50€/100€ · Méditerranée"';
+                        '/memoire --note "Architecture Marina Visionnaire v1.0.0 validée : PRO 89€/an · getDeviceFingerprint() · checkAccess() · config.json · support@marina-visionnaire.com"';
                       setCmdInput(cmd);
                       onExecuteCommand(cmd);
                     }}
@@ -900,7 +1109,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                         Priorité haute · 1. Exécuter /memoire (persistance visionia_memoire)
                       </div>
                       <div className="text-xs text-[#9eb2b8] break-words leading-relaxed">
-                        Valide contact ({contact.phone} · {contact.email}), tarifs (20 € / 50 € / 100 €) et schéma GPS lat/lon
+                        Valide support ({contact.supportEmail || 'support@marina-visionnaire.com'}), tarifs (20 € / 50 € / PRO 89 €/an) et verrouillage matériel
                       </div>
                     </div>
                     <Database className="w-4 h-4 text-[#00f2fe] shrink-0" />
@@ -1418,10 +1627,10 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-mono text-[#40dcca]">
-                        Priorité moyenne · 4. Offres validées : 1 mois (20 €) · 3 mois (50 €) · 1 an (100 €)
+                        Priorité moyenne · 4. Offres validées : 1 mois (20 €) · 3 mois (50 €) · PRO (89 €/an)
                       </div>
                       <div className="text-xs text-[#9eb2b8] break-words leading-relaxed">
-                        Contact : {contact.phone} · {contact.email} — Cliquer pour activer l&apos;offre 1 an
+                        Support : {contact.supportEmail || 'support@marina-visionnaire.com'} · {contact.phone} — Cliquer pour activer l&apos;offre PRO
                       </div>
                     </div>
                     <AlertTriangle className="w-4 h-4 text-[#40dcca] shrink-0" />
@@ -1740,7 +1949,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                   Synthèse Projet &amp; Offres Validées ({contact.organization})
                 </span>
                 <span className="font-mono text-[11px] text-[#40dcca]">
-                  20 € · 50 € · 100 €
+                  20 € · 50 € · PRO 89 €/an
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-[#dce3f0]">
@@ -1750,11 +1959,11 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-[#40dcca]" />
-                  <span className="break-all">{contact.email}</span>
+                  <span className="break-all">{contact.supportEmail || contact.email}</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-[#9eb2b8]">
                   <Globe className="w-3.5 h-3.5 text-[#ffba38]" />
-                  <span>Zone : {contact.region}</span>
+                  <span>v{contact.version || '1.0.0'} · {contact.region}</span>
                 </span>
               </div>
             </div>
@@ -1857,7 +2066,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                   className="py-2 px-3 rounded-lg bg-[#0070ba]/20 hover:bg-[#0070ba]/30 border border-[#009cde]/50 text-[#e0fdff] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <CreditCard className="w-3.5 h-3.5 text-[#38bdf8]" />
-                  <span>Licence PayPal · 1 an (100 €)</span>
+                  <span>Licence PayPal · PRO (89 €/an)</span>
                 </button>
               </div>
             </div>
@@ -1879,7 +2088,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
               </div>
               {(Object.keys(tools.features) as MarineFeatureKey[]).map((key) => {
                 const rule = tools.features[key];
-                const granted = hasAccess(key, tools);
+                const granted = hasAccess(key, tools, manualLicense);
                 const isPremiumFeature = rule.required_tier === 'premium';
                 return (
                   <div
@@ -2076,7 +2285,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                   })
                   .sort((a, b) => a.vec.distanceNm - b.vec.distanceNm)
                   .map(({ poi, vec }) => {
-                    const aiAllowed = hasAccess('collision_ai_alerts', tools);
+                    const aiAllowed = hasAccess('collision_ai_alerts', tools, manualLicense);
                     return (
                       <div
                         key={poi.id}
@@ -2277,7 +2486,8 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                       : 'bg-[#080f18] border-[#3a494b] text-[#9eb2b8]'
                   }`}
                 >
-                  38400 baud (AIS {!hasAccess('ais_stream', tools) ? '· Premium' : ''})
+                  38400 baud (AIS{' '}
+                  {!hasAccess('ais_stream', tools, manualLicense) ? '· Premium' : ''})
                 </button>
               </div>
 
@@ -2307,7 +2517,7 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                     <span>
                       Enregistrement trajets : <code className="text-[#00f2fe]">visionia_memoire</code>
                     </span>
-                    {hasAccess('unlimited_history', tools) ? (
+                    {hasAccess('unlimited_history', tools, manualLicense) ? (
                       <span className="px-1.5 py-0.5 rounded bg-[#ffba38]/15 text-[#ffba38] text-[10px] font-mono flex items-center gap-1">
                         <Crown className="w-2.5 h-2.5" /> Illimité
                       </span>
@@ -2348,6 +2558,24 @@ export const AgentMcpView: React.FC<AgentMcpViewProps> = ({
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
                   <span>Sync donnees_visionia.xlsx</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onExportConfigGnssJson}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#080f18] hover:bg-[#232a34] border border-[#00f2fe]/40 text-[11px] font-mono text-[#00f2fe] flex items-center gap-1"
+                >
+                  <FileJson className="w-3.5 h-3.5" />
+                  <span>config_gnss.json</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTestGpsExportIntegrity();
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#080f18] hover:bg-[#232a34] border border-[#ffba38]/40 text-[11px] font-medium text-[#ffba38] flex items-center gap-1"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Tester GPS (PDF/XLSX)</span>
                 </button>
                 <button
                   type="button"

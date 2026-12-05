@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Marine Méditerranée — Carte &amp; Test API Termux</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #080f18;
+        --card: #151c25;
+        --alt: #19202a;
+        --border: rgba(58, 73, 75, 0.55);
+        --cyan: #00f2fe;
+        --teal: #40dcca;
+        --amber: #ffba38;
+        --text: #e0fdff;
+        --muted: #9eb2b8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        padding: 16px 14px 40px;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        display: grid;
+        gap: 16px;
+      }
+      .header {
+        background: var(--card);
+        border: 1px solid rgba(0, 242, 254, 0.35);
+        border-radius: 14px;
+        padding: 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .badge {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 11px;
+        color: var(--teal);
+        background: rgba(64, 220, 202, 0.12);
+        border: 1px solid rgba(64, 220, 202, 0.35);
+        padding: 3px 8px;
+        border-radius: 6px;
+        display: inline-block;
+        margin-bottom: 6px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+      }
+      .sub {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 16px;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+        color: var(--cyan);
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin: 10px 0 4px;
+      }
+      input,
+      button {
+        font: inherit;
+      }
+      input {
+        width: 100%;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--text);
+        padding: 9px 11px;
+        font-size: 13px;
+      }
+      .row2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .btn {
+        border: 0;
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .btn-primary {
+        background: var(--cyan);
+        color: #002022;
+      }
+      .btn-secondary {
+        background: var(--alt);
+        color: var(--teal);
+        border: 1px solid rgba(64, 220, 202, 0.4);
+      }
+      .status {
+        margin-top: 10px;
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12px;
+        color: var(--teal);
+      }
+      .map-box {
+        background: radial-gradient(circle at 50% 45%, #102a3a 0%, #080f18 85%);
+        border: 1px solid rgba(0, 242, 254, 0.3);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      svg {
+        width: 100%;
+        height: 290px;
+        display: block;
+      }
+      .list {
+        margin-top: 12px;
+        display: grid;
+        gap: 8px;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      .item {
+        background: var(--alt);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 9px 11px;
+        font-size: 12px;
+      }
+      .item strong {
+        color: var(--text);
+      }
+      .coords {
+        font-family: ui-monospace, Menlo, monospace;
+        color: var(--cyan);
+        font-size: 11px;
+      }
+      .note {
+        color: var(--muted);
+        margin-top: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="header">
+        <div>
+          <span class="badge">ANDROID · TERMUX · FASTAPI</span>
+          <h1>Marine Méditerranée — Carte &amp; Formulaire API</h1>
+          <p class="sub">
+            Test local sur <code>http://localhost:8000</code> (Swagger :
+            <code>/docs</code>) avec jeu de données <code>points_mediterranee.json</code>.
+          </p>
+        </div>
+        <div class="actions" style="margin-top: 0">
+          <a
+            class="btn btn-secondary"
+            style="text-decoration: none"
+            href="http://localhost:8000/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Swagger /docs ↗
+          </a>
+        </div>
+      </header>
+
+      <div class="grid">
+        <section class="card">
+          <h2>Ajouter un point GPS</h2>
+          <form id="point-form">
+            <label for="api-base">URL Serveur FastAPI (Termux)</label>
+            <input id="api-base" type="url" value="http://localhost:8000" required />
+
+            <label for="pt-nom">Nom du point</label>
+            <input id="pt-nom" type="text" value="Calanque de Sormiou" required />
+
+            <label for="pt-region">Région / Bassin</label>
+            <input id="pt-region" type="text" value="Marseille · Méditerranée Nord-Ouest" required />
+
+            <div class="row2">
+              <div>
+                <label for="pt-lat">Latitude (°)</label>
+                <input id="pt-lat" type="number" step="0.0001" min="-90" max="90" value="43.2102" required />
+              </div>
+              <div>
+                <label for="pt-lon">Longitude (°)</label>
+                <input id="pt-lon" type="number" step="0.0001" min="-180" max="180" value="5.4204" required />
+              </div>
+            </div>
+
+            <label for="pt-note">Note navigation</label>
+            <input id="pt-note" type="text" value="Abri côtier, fond sableux 8-18 m" />
+
+            <div class="actions">
+              <button class="btn btn-primary" type="submit">Envoyer à FastAPI (POST /points)</button>
+              <button class="btn btn-secondary" type="button" id="reload-btn">Charger JSON</button>
+            </div>
+            <div class="status" id="status-msg">Prêt — source par défaut : /points_mediterranee.json</div>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Carte Méditerranée &amp; Points enregistrés</h2>
+          <div class="map-box">
+            <svg id="med-map" viewBox="0 0 600 280" aria-label="Carte des points en Méditerranée">
+              <defs>
+                <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                  <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(0,242,254,0.12)" stroke-width="1" />
+                </pattern>
+              </defs>
+              <rect width="600" height="280" fill="url(#grid)" />
+              <g id="map-pins"></g>
+            </svg>
+          </div>
+          <div class="list" id="points-list"></div>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      (function () {
+        const LAT_MIN = 34.0;
+        const LAT_MAX = 45.5;
+        const LON_MIN = -6.0;
+        const LON_MAX = 18.0;
+
+        let points = [];
+
+        const form = document.getElementById('point-form');
+        const apiBaseInput = document.getElementById('api-base');
+        const statusEl = document.getElementById('status-msg');
+        const pinsGroup = document.getElementById('map-pins');
+        const listEl = document.getElementById('points-list');
+        const reloadBtn = document.getElementById('reload-btn');
+
+        function project(lat, lon) {
+          const x = ((lon - LON_MIN) / (LON_MAX - LON_MIN)) * 560 + 20;
+          const y = 260 - ((lat - LAT_MIN) / (LAT_MAX - LAT_MIN)) * 240;
+          return {
+            x: Math.max(16, Math.min(584, x)),
+            y: Math.max(16, Math.min(264, y)),
+          };
+        }
+
+        function render() {
+          while (pinsGroup.firstChild) pinsGroup.removeChild(pinsGroup.firstChild);
+          while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+
+          points.forEach(function (pt, idx) {
+            const pos = project(Number(pt.lat), Number(pt.lon));
+            const ns = 'http://www.w3.org/2000/svg';
+
+            const circle = document.createElementNS(ns, 'circle');
+            circle.setAttribute('cx', pos.x.toFixed(1));
+            circle.setAttribute('cy', pos.y.toFixed(1));
+            circle.setAttribute('r', idx === 0 ? '6' : '4.5');
+            circle.setAttribute('fill', idx === 0 ? '#ffba38' : '#00f2fe');
+            pinsGroup.appendChild(circle);
+
+            const label = document.createElementNS(ns, 'text');
+            label.setAttribute('x', (pos.x + 8).toFixed(1));
+            label.setAttribute('y', (pos.y + 4).toFixed(1));
+            label.setAttribute('fill', '#e0fdff');
+            label.setAttribute('font-size', '10');
+            label.setAttribute('font-family', 'monospace');
+            label.textContent = pt.nom;
+            pinsGroup.appendChild(label);
+
+            const card = document.createElement('div');
+            card.className = 'item';
+
+            const title = document.createElement('strong');
+            title.textContent = pt.nom + ' (' + (pt.region || 'Méditerranée') + ')';
+            card.appendChild(title);
+
+            const coords = document.createElement('div');
+            coords.className = 'coords';
+            coords.textContent = Number(pt.lat).toFixed(4) + '° N, ' + Number(pt.lon).toFixed(4) + '° E';
+            card.appendChild(coords);
+
+            if (pt.note) {
+              const note = document.createElement('div');
+              note.className = 'note';
+              note.textContent = pt.note;
+              card.appendChild(note);
+            }
+
+            listEl.appendChild(card);
+          });
+        }
+
+        async function loadPoints() {
+          const base = apiBaseInput.value.replace(/\/$/, '');
+          try {
+            const res = await fetch(base + '/points');
+            if (res.ok) {
+              const data = await res.json();
+              points = Array.isArray(data) ? data : data.points || [];
+              statusEl.textContent = 'Connecté à FastAPI (' + points.length + ' points)';
+              render();
+              return;
+            }
+          } catch (_) {
+            // FastAPI local hors ligne : bascule sur points_mediterranee.json
+          }
+
+          try {
+            const fallbackPaths = ['./points_mediterranee.json', '/points_mediterranee.json'];
+            for (const url of fallbackPaths) {
+              const res = await fetch(url);
+              if (res.ok) {
+                const data = await res.json();
+                points = Array.isArray(data) ? data : data.points || [];
+                statusEl.textContent = 'Mode fichier JSON local (' + points.length + ' points)';
+                render();
+                return;
+              }
+            }
+          } catch (_) {
+            statusEl.textContent = 'Impossible de charger points_mediterranee.json';
+          }
+        }
+
+        form.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          const base = apiBaseInput.value.replace(/\/$/, '');
+          const payload = {
+            nom: document.getElementById('pt-nom').value.trim(),
+            region: document.getElementById('pt-region').value.trim(),
+            lat: Number(document.getElementById('pt-lat').value),
+            lon: Number(document.getElementById('pt-lon').value),
+            note: document.getElementById('pt-note').value.trim(),
+          };
+
+          try {
+            const res = await fetch(base + '/points', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            if (res.ok) {
+              points.unshift(payload);
+              render();
+              statusEl.textContent = 'Point envoyé vers FastAPI : ' + payload.nom;
+              return;
+            }
+          } catch (_) {
+            // Sauvegarde en mémoire de page si Termux FastAPI non démarré
+          }
+
+          points.unshift(payload);
+          render();
+          statusEl.textContent = 'Ajouté localement (démarrez uvicorn sur :8000 pour persister)';
+        });
+
+        reloadBtn.addEventListener('click', loadPoints);
+        loadPoints();
+      })();
+    </script>
+  </body>
+</html>

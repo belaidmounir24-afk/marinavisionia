@@ -7,14 +7,27 @@ import {
   ShieldCheck,
   Unlock,
 } from 'lucide-react';
-import { MarineToolsConfig, SubscriptionTier, TelemetryState } from '../types/marine';
-import { getTierLabel, hasAccess } from '../utils/accessControl';
+import {
+  ManualLicenseRecord,
+  MarineToolsConfig,
+  SubscriptionTier,
+  TelemetryState,
+} from '../types/marine';
+import {
+  checkAccess,
+  getDeviceFingerprint,
+  getRenderToolsGroups,
+  getTierLabel,
+  PROJECT_CONTACT,
+} from '../utils/accessControl';
 import { getCardinal, VESSEL_LAT, VESSEL_LON } from '../utils/navigation';
 
 interface CompassGpsCardProps {
   telemetry: TelemetryState;
   toolsConfig: MarineToolsConfig;
+  manualLicense?: ManualLicenseRecord;
   showTechDetails?: boolean;
+  isAdmin?: boolean;
   onSelectPlan: (tier: SubscriptionTier) => void;
   onNotify: (msg: string) => void;
 }
@@ -47,7 +60,9 @@ const AIS_TARGETS_SKIKDA = [
 export const CompassGpsCard: React.FC<CompassGpsCardProps> = ({
   telemetry,
   toolsConfig,
+  manualLicense,
   showTechDetails = false,
+  isAdmin = false,
   onSelectPlan,
   onNotify,
 }) => {
@@ -144,8 +159,14 @@ export const CompassGpsCard: React.FC<CompassGpsCardProps> = ({
     onNotify('Capteurs natifs Compas + GPS activés');
   };
 
-  const compassAccess = hasAccess('compass_gps', toolsConfig);
-  const aisAccess = hasAccess('ais_stream', toolsConfig);
+  const compassVerdict = checkAccess('compass_gps', toolsConfig, manualLicense);
+  const aisVerdict = checkAccess('ais_stream', toolsConfig, manualLicense);
+  const compassAccess = compassVerdict.allowed;
+  const aisAccess = aisVerdict.allowed;
+  const showAisCard = Boolean(isAdmin || aisAccess);
+  const { freeTools, proTools, fingerprint } = getRenderToolsGroups(toolsConfig, manualLicense);
+  const proPlan = toolsConfig.plans.find((p) => p.id === 'annual');
+  const proPriceEur = proPlan?.price_eur ?? 89;
 
   return (
     <section
@@ -196,7 +217,11 @@ export const CompassGpsCard: React.FC<CompassGpsCardProps> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
           {/* Animated Compass Dial */}
-          <div className="md:col-span-4 flex items-center gap-4 p-3.5 rounded-lg bg-[#080f18] border border-[#3a494b]/50">
+          <div
+            className={`${
+              showAisCard ? 'md:col-span-4' : 'md:col-span-7'
+            } flex items-center gap-4 p-3.5 rounded-lg bg-[#080f18] border border-[#3a494b]/50`}
+          >
             <svg className="w-20 h-20 shrink-0" viewBox="0 0 100 100" aria-label="Rose des vents">
               <circle cx="50" cy="50" r="44" stroke="#3a494b" strokeWidth="1.5" fill="#0d141d" />
               <circle
@@ -239,7 +264,11 @@ export const CompassGpsCard: React.FC<CompassGpsCardProps> = ({
           </div>
 
           {/* Native GPS Position */}
-          <div className="md:col-span-3 p-3.5 rounded-lg bg-[#19202a] border border-[#3a494b]/40 flex flex-col justify-center space-y-1">
+          <div
+            className={`${
+              showAisCard ? 'md:col-span-3' : 'md:col-span-5'
+            } p-3.5 rounded-lg bg-[#19202a] border border-[#3a494b]/40 flex flex-col justify-center space-y-1`}
+          >
             <div className="text-xs text-[#9eb2b8]">Position GPS</div>
             <div className="text-base font-mono font-bold text-[#e0fdff] tabular-nums">
               {gpsCoords.lat.toFixed(4)}° N
@@ -252,8 +281,9 @@ export const CompassGpsCard: React.FC<CompassGpsCardProps> = ({
             </div>
           </div>
 
-          {/* AISStream Premium Gated Module */}
-          <div className="md:col-span-5 p-3.5 rounded-lg bg-[#19202a] border border-[#3a494b]/40 flex flex-col justify-between space-y-2.5">
+          {/* AISStream Premium Gated Module (masqué en compte client tant que verrouillé) */}
+          {showAisCard && (
+            <div className="md:col-span-5 p-3.5 rounded-lg bg-[#19202a] border border-[#3a494b]/40 flex flex-col justify-between space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#e0fdff]">
                 <Radio className="w-3.5 h-3.5 text-[#00f2fe]" />
@@ -317,28 +347,106 @@ export const CompassGpsCard: React.FC<CompassGpsCardProps> = ({
                     1.8 NM · 2.4 NM
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onSelectPlan('monthly')}
-                    className="px-3 py-1.5 rounded-lg bg-[#00f2fe] hover:bg-[#6ff6ff] text-[#002022] text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Débloquer 1 mois (20 €)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectPlan('annual')}
-                    className="px-3 py-1.5 rounded-lg bg-[#232a34] hover:bg-[#2e353f] text-[#e0fdff] text-xs font-medium"
-                  >
-                    1 an (100 €)
-                  </button>
-                </div>
+                {isAdmin && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectPlan('monthly')}
+                      className="px-3 py-1.5 rounded-lg bg-[#00f2fe] hover:bg-[#6ff6ff] text-[#002022] text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Débloquer 1 mois (20 €)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPlan('annual')}
+                      className="px-3 py-1.5 rounded-lg bg-[#232a34] hover:bg-[#2e353f] text-[#e0fdff] text-xs font-medium"
+                    >
+                      PRO · {proPriceEur} €/an
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-          </div>
+            </div>
+          )}
         </div>
       )}
+
+      {/* renderTools : Séparation conditionnelle Free vs PRO (Verrouillage matériel) */}
+      <div
+        id="render-tools-freemium"
+        className="pt-3 border-t border-[#3a494b]/40 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-[#e0fdff]">
+            Outils embarqués (Free vs PRO · {proPriceEur} €/an)
+          </span>
+          <span className="text-[11px] font-mono text-[#9eb2b8]">
+            Empreinte appareil : <strong className="text-[#40dcca]">{fingerprint}</strong>
+          </span>
+        </div>
+
+        {!aisVerdict.deviceMatched && toolsConfig.active_plan !== 'free' && (
+          <div className="p-2.5 rounded-lg bg-[#93000a]/30 border border-[#ffb4ab]/40 text-[11px] text-[#ffb4ab]">
+            {aisVerdict.reason}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="p-3 rounded-lg bg-[#080f18] border border-[#40dcca]/35 space-y-1.5">
+            <div className="text-[11px] font-mono font-semibold text-[#40dcca]">
+              Mode Free (Inclus · Gratuit)
+            </div>
+            <ul className="space-y-1 text-xs text-[#dce3f0]">
+              {freeTools.map((tool) => (
+                <li key={tool.key} className="flex items-center justify-between gap-2">
+                  <span className="truncate">{tool.label}</span>
+                  <span className="text-[10px] font-mono text-[#40dcca] shrink-0">ACTIF</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#080f18] border border-[#ffba38]/35 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono font-semibold">
+              <span className="text-[#ffba38]">Mode PRO ({proPriceEur} €/an)</span>
+              <span className="text-[#9eb2b8]">
+                Support : {PROJECT_CONTACT.supportEmail}
+              </span>
+            </div>
+            <ul className="space-y-1 text-xs">
+              {proTools.map((tool) => (
+                <li
+                  key={tool.key}
+                  className={`flex items-center justify-between gap-2 ${
+                    tool.unlocked ? 'text-[#e0fdff]' : 'text-[#9eb2b8]'
+                  }`}
+                >
+                  <span className="truncate">{tool.label}</span>
+                  <span
+                    className={`text-[10px] font-mono shrink-0 flex items-center gap-1 ${
+                      tool.unlocked ? 'text-[#40dcca]' : 'text-[#ffba38]'
+                    }`}
+                  >
+                    {tool.unlocked ? (
+                      <>
+                        <Unlock className="w-3 h-3" />
+                        <span>PRO</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3 h-3" />
+                        <span>VERROUILLÉ</span>
+                      </>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
     </section>
   );
 };

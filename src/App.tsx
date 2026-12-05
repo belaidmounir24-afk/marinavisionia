@@ -45,25 +45,33 @@ import {
 } from './types/marine';
 import {
   DEFAULT_MARINE_TOOLS_CONFIG,
+  DEVICE_FINGERPRINT_STORAGE_KEY,
   EMPTY_MANUAL_LICENSE,
+  getDeviceFingerprint,
   getTierLabel,
   hasAccess,
   normalizeSubscriptionTier,
   PROJECT_CONTACT,
   validateLicenseCode,
+  validerStructureClePremium,
 } from './utils/accessControl';
 import {
   downloadImplScript,
   downloadSampleSkikdaCsv,
   downloadSyncScript,
+  downloadTermuxIndexHtml,
+  downloadTermuxMainPy,
+  exportConfigGnssJson,
   exportDataPointsJson,
   exportLieuxNavigationConfigJson,
   exportMarineToolsConfigJson,
   exportMedPointsInteretJson,
   exportNetlifyToml,
   exportOptimizationJson,
+  exportPointsMediterraneeJson,
   exportSetupMarineGpsJson,
   exportWaypointsXlsx,
+  validateExportGpsIntegrity,
 } from './utils/exporters';
 import {
   buildAutoSyncScript,
@@ -71,6 +79,7 @@ import {
   buildNmeaSentence,
   buildSelectionMenuScript,
   buildWaypointFromCsvRow,
+  computeNavVector,
   createInitialTrackMemoire,
   createInitialWaypoints,
   DEFAULT_MCP_CONFIG,
@@ -82,6 +91,7 @@ import {
   parseGpxText,
   parseSkikdaCsvText,
   SAMPLE_SKIKDA_CSV,
+  toCleanMcpPoints,
   VESSEL_LAT,
   VESSEL_LON,
 } from './utils/navigation';
@@ -90,6 +100,10 @@ const STORAGE_KEY = 'marinevision_skikda_v2';
 const TRACK_MEMOIRE_KEY = 'visionia_memoire';
 const LICENSE_MEMOIRE_KEY = 'visionia_memoire_license';
 const RAG_MEMOIRE_KEY = 'visionia_memoire_rag';
+const DATA_POINTS_MEMOIRE_KEY = 'visionia_data_points';
+const USED_KEYS_LOCAL_KEY = 'visionia_used_keys_local';
+const MARINA_PREMIUM_STATUS_KEY = 'marina_premium_status';
+const MARINA_PREMIUM_KEY_STORAGE = 'marina_premium_key';
 
 interface SavedPersistedState {
   config: McpConfig;
@@ -107,6 +121,13 @@ function hydrateConfig(raw?: Partial<McpConfig> | null): McpConfig {
   const hasValidatedPlans =
     Array.isArray(rawPlans) &&
     rawPlans.some((p) => p.id === 'monthly' || p.id === 'quarterly' || p.id === 'annual');
+  const normalizedPlans = hasValidatedPlans
+    ? rawPlans!.map((p) =>
+        p.id === 'annual' && p.price_eur === 100
+          ? { ...p, label: 'PRO · 1 an', price_eur: 89, billing_cycle: 'Annuel PRO · 89 €/an' }
+          : p
+      )
+    : DEFAULT_MARINE_TOOLS_CONFIG.plans;
 
   return {
     ...DEFAULT_MCP_CONFIG,
@@ -114,16 +135,22 @@ function hydrateConfig(raw?: Partial<McpConfig> | null): McpConfig {
     project_contact: {
       ...PROJECT_CONTACT,
       ...(raw?.project_contact || {}),
+      supportEmail: raw?.project_contact?.supportEmail || PROJECT_CONTACT.supportEmail,
+      version: raw?.project_contact?.version || PROJECT_CONTACT.version,
     },
     pwa_deploy: {
       ...DEFAULT_MCP_CONFIG.pwa_deploy,
       ...(raw?.pwa_deploy || {}),
+      last_deploy_at:
+        raw?.pwa_deploy?.last_deploy_at && raw.pwa_deploy.last_deploy_at !== '2026-11-23T04:20:00Z'
+          ? raw.pwa_deploy.last_deploy_at
+          : DEFAULT_MCP_CONFIG.pwa_deploy.last_deploy_at,
     },
     marine_tools_config: {
       ...DEFAULT_MARINE_TOOLS_CONFIG,
       ...(raw?.marine_tools_config || {}),
       active_plan: normalizeSubscriptionTier(raw?.marine_tools_config?.active_plan),
-      plans: hasValidatedPlans ? rawPlans! : DEFAULT_MARINE_TOOLS_CONFIG.plans,
+      plans: normalizedPlans,
       features: {
         ...DEFAULT_MARINE_TOOLS_CONFIG.features,
         ...(raw?.marine_tools_config?.features || {}),
@@ -153,7 +180,19 @@ function hydrateConfig(raw?: Partial<McpConfig> | null): McpConfig {
         ...(raw?.gnss_nmea?.constellations || {}),
       },
     },
-    points_navigation: raw?.points_navigation || DEFAULT_MCP_CONFIG.points_navigation,
+    points_navigation: Array.isArray(raw?.points_navigation)
+      ? raw.points_navigation.map((pt) => ({
+          id: pt.id,
+          name: pt.name,
+          gps: {
+            lat: pt.gps?.lat ?? pt.lat ?? VESSEL_LAT,
+            lon: pt.gps?.lon ?? pt.long ?? VESSEL_LON,
+            datum: 'WGS84' as const,
+          },
+          depth: pt.depth,
+          type: pt.type,
+        }))
+      : DEFAULT_MCP_CONFIG.points_navigation,
     points_interet: raw?.points_interet?.length
       ? raw.points_interet
       : DEFAULT_MED_POINTS_INTERET,
@@ -192,11 +231,44 @@ function loadTrackMemoire(): TrackPoint[] {
 }
 
 function loadLicenseMemoire(): ManualLicenseRecord {
+  const currentFp = getDeviceFingerprint();
   try {
+    const storedFp = localStorage.getItem(DEVICE_FINGERPRINT_STORAGE_KEY);
     const raw = localStorage.getItem(LICENSE_MEMOIRE_KEY);
-    if (!raw) return EMPTY_MANUAL_LICENSE;
-    const parsed = JSON.parse(raw) as ManualLicenseRecord;
-    return parsed && parsed.status === 'active' ? parsed : EMPTY_MANUAL_LICENSE;
+    if (raw) {
+      const parsed = JSON.parse(raw) as ManualLicenseRecord;
+      if (parsed && parsed.status === 'active') {
+        const boundFp = parsed.deviceFingerprint || storedFp;
+        if (boundFp && boundFp !== currentFp) {
+          return EMPTY_MANUAL_LICENSE;
+        }
+        return {
+          ...parsed,
+          deviceFingerprint: boundFp || currentFp,
+        };
+      }
+    }
+    const status = localStorage.getItem(MARINA_PREMIUM_STATUS_KEY);
+    const savedKey = localStorage.getItem(MARINA_PREMIUM_KEY_STORAGE);
+    if (status === 'active' && savedKey) {
+      if (storedFp && storedFp !== currentFp) {
+        return EMPTY_MANUAL_LICENSE;
+      }
+      const syntaxCheck = validerStructureClePremium(savedKey);
+      const legacyCheck = validateLicenseCode(savedKey);
+      if (syntaxCheck.valid || legacyCheck.valid) {
+        return {
+          code: savedKey.trim().toUpperCase(),
+          tier: syntaxCheck.valid ? syntaxCheck.tier : legacyCheck.tier,
+          provider: 'Manuel',
+          status: 'active',
+          activatedAt: 'Persisté',
+          storedIn: 'visionia_memoire',
+          deviceFingerprint: storedFp || currentFp,
+        };
+      }
+    }
+    return EMPTY_MANUAL_LICENSE;
   } catch {
     return EMPTY_MANUAL_LICENSE;
   }
@@ -246,6 +318,7 @@ type ActiveModal =
   | { type: 'admin-unlock' }
   | { type: 'sync-script' }
   | { type: 'guide' }
+  | { type: 'activate-premium' }
   | { type: 'qr-share'; guestMode: boolean };
 
 export default function App() {
@@ -258,6 +331,12 @@ export default function App() {
   const [adminPinConfirmInput, setAdminPinConfirmInput] = useState<string>('');
   const [adminPinError, setAdminPinError] = useState<string | null>(null);
   const [adminUnlockBusy, setAdminUnlockBusy] = useState<boolean>(false);
+  const [premiumModalCode, setPremiumModalCode] = useState<string>('');
+  const [premiumModalBusy, setPremiumModalBusy] = useState<boolean>(false);
+  const [premiumModalError, setPremiumModalError] = useState<string | null>(null);
+  const [profilePremiumCode, setProfilePremiumCode] = useState<string>('');
+  const [profilePremiumBusy, setProfilePremiumBusy] = useState<boolean>(false);
+  const [profilePremiumError, setProfilePremiumError] = useState<string | null>(null);
   const [focusCaptureSignal, setFocusCaptureSignal] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<TabId>('dashboard-bento');
   const [waypoints, setWaypoints] = useState<Waypoint[]>(() =>
@@ -281,13 +360,31 @@ export default function App() {
           note: 'Capture GPS 1-clic via navigator.geolocation (sans saisie manuelle lat/lon)',
           timestamp: 'Initialisation',
         },
+        {
+          id: 'MEM-02',
+          note: 'Marina Visionnaire v1.0.0 : verrouillage matériel getDeviceFingerprint(), modèle Freemium Free vs PRO (89 €/an), config.json et support@marina-visionnaire.com',
+          timestamp: 'v1.0.0',
+        },
       ]
   );
   const [trackMemoire, setTrackMemoire] = useState<TrackPoint[]>(() => loadTrackMemoire());
   const [activeWaypointId, setActiveWaypointId] = useState<string>(
     () => initialSaved?.activeWaypointId || 'WP-01'
   );
-  const [config, setConfig] = useState<McpConfig>(() => hydrateConfig(initialSaved?.config));
+  const [config, setConfig] = useState<McpConfig>(() => {
+    const base = hydrateConfig(initialSaved?.config);
+    const savedLicense = loadLicenseMemoire();
+    if (savedLicense.status === 'active' && base.marine_tools_config.active_plan === 'free') {
+      return {
+        ...base,
+        marine_tools_config: {
+          ...base.marine_tools_config,
+          active_plan: savedLicense.tier,
+        },
+      };
+    }
+    return base;
+  });
   const [isConfigDirty, setIsConfigDirty] = useState(false);
   const [cacheSizeMb, setCacheSizeMb] = useState<number>(
     () => (typeof initialSaved?.cacheSizeMb === 'number' ? initialSaved.cacheSizeMb : 142)
@@ -337,7 +434,7 @@ export default function App() {
       time: '09:42:15',
       tag: 'ENTITLEMENT',
       source: 'marine_tools_config.json',
-      detail: `Plan actif : ${getTierLabel(config.marine_tools_config.active_plan)} · hasAccess('ais_stream') = ${String(hasAccess('ais_stream', config.marine_tools_config))}`,
+      detail: `Plan actif : ${getTierLabel(config.marine_tools_config.active_plan)} · hasAccess('ais_stream') = ${String(hasAccess('ais_stream', config.marine_tools_config, manualLicense))}`,
     },
     {
       id: 'log-2',
@@ -381,19 +478,7 @@ export default function App() {
         selected_zone: activeZone.id,
       },
       rag_index: ragIndex,
-      points_navigation: waypoints.map((w) => ({
-        id: w.id,
-        name: w.name,
-        lat: w.lat,
-        long: w.lon,
-        gps: {
-          lat: w.lat,
-          lon: w.lon,
-          datum: 'WGS84',
-        },
-        depth: w.depthM,
-        type: w.rawType || w.category,
-      })),
+      points_navigation: toCleanMcpPoints(waypoints),
       points_interet: pointsInteret,
       saved_places: savedPlaces,
       memoire_decisions: memoireDecisions,
@@ -440,10 +525,96 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(LICENSE_MEMOIRE_KEY, JSON.stringify(manualLicense));
+      if (manualLicense.status === 'active' && manualLicense.code) {
+        localStorage.setItem(MARINA_PREMIUM_STATUS_KEY, 'active');
+        localStorage.setItem(MARINA_PREMIUM_KEY_STORAGE, manualLicense.code);
+        localStorage.setItem(
+          DEVICE_FINGERPRINT_STORAGE_KEY,
+          manualLicense.deviceFingerprint || getDeviceFingerprint()
+        );
+      } else {
+        localStorage.removeItem(MARINA_PREMIUM_STATUS_KEY);
+        localStorage.removeItem(MARINA_PREMIUM_KEY_STORAGE);
+        localStorage.removeItem(DEVICE_FINGERPRINT_STORAGE_KEY);
+      }
     } catch {
       // Ignore storage quota errors
     }
   }, [manualLicense]);
+
+  // Synchronize external config.json public parameters (version, support, PRO 89 €/an)
+  useEffect(() => {
+    let active = true;
+    void fetch('/api/config/public')
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          pub: {
+            version?: string;
+            support?: { email?: string; phone?: string };
+            monetization?: {
+              pro_annual_eur?: number;
+              plans?: Array<{
+                id: 'monthly' | 'quarterly' | 'annual';
+                label: string;
+                price_eur: number;
+                billing_cycle: string;
+              }>;
+            };
+          } | null
+        ) => {
+          if (!active || !pub) return;
+          setConfig((prev) => ({
+            ...prev,
+            project_contact: {
+              ...PROJECT_CONTACT,
+              ...(prev.project_contact || {}),
+              version: pub.version || PROJECT_CONTACT.version,
+              supportEmail: pub.support?.email || PROJECT_CONTACT.supportEmail,
+              phone: pub.support?.phone || PROJECT_CONTACT.phone,
+            },
+            marine_tools_config: {
+              ...prev.marine_tools_config,
+              plans:
+                Array.isArray(pub.monetization?.plans) && pub.monetization!.plans.length > 0
+                  ? pub.monetization!.plans
+                  : prev.marine_tools_config.plans,
+            },
+          }));
+        }
+      )
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      const nowIso = new Date().toISOString();
+      const poiList = pointsInteret.map((p, idx) => ({
+        id: `POI_MED_${String(idx + 1).padStart(3, '0')}`,
+        nom: p.nom,
+        region: p.bassin || p.secteur || 'Méditerranée',
+        type: p.type,
+        lat: Number(p.lat.toFixed(5)),
+        lon: Number(p.lon.toFixed(5)),
+        gps: { lat: Number(p.lat.toFixed(5)), lon: Number(p.lon.toFixed(5)), datum: 'WGS84' },
+        note: `${p.type} · rayon ${p.rayon_m} m (${p.source_nmea || '$GNRMC'})`,
+        updated_at: nowIso,
+      }));
+      localStorage.setItem(
+        DATA_POINTS_MEMOIRE_KEY,
+        JSON.stringify({
+          schema: 'marinevision.data_points/v2',
+          updated_at: nowIso,
+          points: poiList,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [pointsInteret]);
 
   // Live telemetry & NMEA sentence loop
   useEffect(() => {
@@ -513,7 +684,9 @@ export default function App() {
           depth: telemetry.depth,
           protocol: `${config.gnss_nmea.protocol_mode} (${config.gnss_nmea.baudrate} baud)`,
         };
-        const maxPts = hasAccess('unlimited_history', config.marine_tools_config) ? 120 : 5;
+        const maxPts = hasAccess('unlimited_history', config.marine_tools_config, manualLicense)
+          ? 120
+          : 5;
         return [...prev.slice(-(maxPts - 1)), pt];
       });
     }, 10000);
@@ -524,6 +697,7 @@ export default function App() {
     config.gnss_nmea.protocol_mode,
     config.gnss_nmea.baudrate,
     config.marine_tools_config,
+    manualLicense,
     telemetry.sog,
     telemetry.cog,
     telemetry.depth,
@@ -833,7 +1007,7 @@ export default function App() {
 
   const handleTestHasAccess = useCallback(
     (feature: MarineFeatureKey) => {
-      const allowed = hasAccess(feature, config.marine_tools_config);
+      const allowed = hasAccess(feature, config.marine_tools_config, manualLicense);
       appendLog(
         'HAS_ACCESS',
         `hasAccess('${feature}')`,
@@ -843,7 +1017,7 @@ export default function App() {
         `hasAccess('${feature}') = ${String(allowed)} (${getTierLabel(config.marine_tools_config.active_plan)})`
       );
     },
-    [config.marine_tools_config, appendLog, showToast]
+    [config.marine_tools_config, manualLicense, appendLog, showToast]
   );
 
   const handleEnableSystemHook = useCallback(
@@ -965,7 +1139,7 @@ export default function App() {
 
   const handleConnectNmea = useCallback(
     (port: string, baudrate: NmeaBaudRate) => {
-      if (baudrate === 38400 && !hasAccess('ais_stream', config.marine_tools_config)) {
+      if (baudrate === 38400 && !hasAccess('ais_stream', config.marine_tools_config, manualLicense)) {
         appendLog(
           'AIS LOCKED',
           '/connect_nmea',
@@ -999,7 +1173,7 @@ export default function App() {
       );
       showToast(`NMEA connecté : ${port} @ ${baudrate} baud (${protocolMode})`);
     },
-    [config.marine_tools_config, appendLog, showToast]
+    [config.marine_tools_config, manualLicense, appendLog, showToast]
   );
 
   const handleGetStatusGnss = useCallback(() => {
@@ -1012,12 +1186,25 @@ export default function App() {
       gnss.android_permission === 'always'
         ? 'Toujours autoriser (OK)'
         : 'Attention : autorisation Android incomplète';
-    const detail = `Fix=${telemetry.satellites.fixType} · Sats=${totalSats} · HDOP=${telemetry.satellites.hdop} · Antenne=${gnss.antenna_clear_sky ? 'Dégagée' : 'Obstruée'} · Android=${permText} · AISStream=${hasAccess('ais_stream', config.marine_tools_config) ? 'UNLOCKED' : 'LOCKED'} · visionia_memoire=${trackMemoire.length} pts`;
+    const geoVec = computeNavVector(config.geofence.lat, config.geofence.lon, VESSEL_LAT, VESSEL_LON);
+    const geoStatus = config.geofence.enabled
+      ? `Geofence=${config.geofence.zone_name} (${geoVec.distNm} NM · R=${config.geofence.radius_m}m)`
+      : 'Geofence=OFF';
+    const detail = `Fix=${telemetry.satellites.fixType} · Sats=${totalSats} · HDOP=${telemetry.satellites.hdop} · Antenne=${gnss.antenna_clear_sky ? 'Dégagée' : 'Obstruée'} · Android=${permText} · ${geoStatus} · AISStream=${hasAccess('ais_stream', config.marine_tools_config, manualLicense) ? 'UNLOCKED' : 'LOCKED'} · visionia_memoire=${trackMemoire.length} pts`;
     appendLog('STATUS GNSS', '/get_status --gnss', detail);
     showToast(
-      `Diagnostic GNSS : ${totalSats} sats (${telemetry.satellites.fixType}) · HDOP ${telemetry.satellites.hdop}`
+      `Diagnostic GNSS : ${totalSats} sats (${telemetry.satellites.fixType}) · ${geoStatus}`
     );
-  }, [config.gnss_nmea, config.marine_tools_config, telemetry.satellites, trackMemoire.length, appendLog, showToast]);
+  }, [
+    config.gnss_nmea,
+    config.geofence,
+    config.marine_tools_config,
+    manualLicense,
+    telemetry.satellites,
+    trackMemoire.length,
+    appendLog,
+    showToast,
+  ]);
 
   const handleScanAreaOllama = useCallback(
     (radiusM: number) => {
@@ -1235,6 +1422,7 @@ export default function App() {
         showToast('Code licence invalide (ex : MV-YEAR-2026)');
         return;
       }
+      const fingerprint = getDeviceFingerprint();
       const nextLicense: ManualLicenseRecord = {
         code: check.normalized,
         tier: check.tier,
@@ -1245,6 +1433,7 @@ export default function App() {
           minute: '2-digit',
         }),
         storedIn: 'visionia_memoire',
+        deviceFingerprint: fingerprint,
       };
       setManualLicense(nextLicense);
       setConfig((prev) => ({
@@ -1258,9 +1447,9 @@ export default function App() {
       appendLog(
         'LICENCE',
         `visionia_memoire (${provider})`,
-        `Code ${check.normalized} activé → ${getTierLabel(check.tier)} (hasAccess déverrouillé)`
+        `Code ${check.normalized} activé → ${getTierLabel(check.tier)} · Empreinte ${fingerprint}`
       );
-      showToast(`Licence ${check.normalized} activée dans visionia_memoire`);
+      showToast(`Licence ${check.normalized} liée à cet appareil (${fingerprint})`);
     },
     [appendLog, showToast]
   );
@@ -1268,15 +1457,75 @@ export default function App() {
   const handleVerifyAccessCode = useCallback(
     async (rawCode: string): Promise<{ ok: boolean; error?: string }> => {
       const trimmed = rawCode.trim().toUpperCase();
-      if (!trimmed) {
-        return { ok: false, error: 'Saisissez un code au format MV-XXXX-XX.' };
+      const syntaxCheck = validerStructureClePremium(trimmed);
+      if (!syntaxCheck.valid) {
+        return { ok: false, error: syntaxCheck.reason };
       }
+
+      const currentFingerprint = getDeviceFingerprint();
+
+      const activateLocally = (
+        code: string,
+        tier: Exclude<SubscriptionTier, 'free'>,
+        sourceLabel: string
+      ) => {
+        const nextLicense: ManualLicenseRecord = {
+          code,
+          tier,
+          provider: 'Manuel',
+          status: 'active',
+          activatedAt: new Date().toLocaleTimeString('fr-FR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          storedIn: 'visionia_memoire',
+          deviceFingerprint: currentFingerprint,
+        };
+        try {
+          localStorage.setItem(LICENSE_MEMOIRE_KEY, JSON.stringify(nextLicense));
+          localStorage.setItem(MARINA_PREMIUM_STATUS_KEY, 'active');
+          localStorage.setItem(MARINA_PREMIUM_KEY_STORAGE, code);
+          localStorage.setItem(DEVICE_FINGERPRINT_STORAGE_KEY, currentFingerprint);
+          const rawSaved = localStorage.getItem(STORAGE_KEY);
+          if (rawSaved) {
+            const parsedSaved = JSON.parse(rawSaved) as SavedPersistedState;
+            if (parsedSaved?.config?.marine_tools_config) {
+              parsedSaved.config.marine_tools_config.active_plan = tier;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(parsedSaved));
+            }
+          }
+        } catch {
+          // Ignore storage quota errors
+        }
+        setManualLicense(nextLicense);
+        setConfig((prev) => ({
+          ...prev,
+          marine_tools_config: {
+            ...prev.marine_tools_config,
+            active_plan: tier,
+          },
+        }));
+        setIsConfigDirty(true);
+        appendLog(
+          'MODE PREMIUM',
+          sourceLabel,
+          `Clé ${code} validée → ${getTierLabel(tier)} · Empreinte ${currentFingerprint}`
+        );
+        showToast('Mode PRO activé — actualisation de la vue...');
+        window.setTimeout(() => {
+          window.location.reload();
+        }, 650);
+      };
+
       try {
         const resp = await fetch('/api/access-codes/verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: trimmed }),
+          body: JSON.stringify({ code: trimmed, deviceFingerprint: currentFingerprint }),
         });
+        if (resp.status >= 500) {
+          throw new Error('Server unavailable');
+        }
         const payload = (await resp.json()) as {
           valid?: boolean;
           code?: string;
@@ -1288,42 +1537,79 @@ export default function App() {
           appendLog('CODE ACCES', 'Abonnement & AISStream', `Refus : ${trimmed} — ${errMsg}`);
           return { ok: false, error: errMsg };
         }
-        const verifiedTier: Exclude<SubscriptionTier, 'free'> = payload.tier;
-        const nextLicense: ManualLicenseRecord = {
-          code: payload.code,
-          tier: verifiedTier,
-          provider: 'Manuel',
-          status: 'active',
-          activatedAt: new Date().toLocaleTimeString('fr-FR', {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-          storedIn: 'visionia_memoire',
-        };
-        setManualLicense(nextLicense);
-        setConfig((prev) => ({
-          ...prev,
-          marine_tools_config: {
-            ...prev.marine_tools_config,
-            active_plan: verifiedTier,
-          },
-        }));
-        setIsConfigDirty(true);
-        appendLog(
-          'MODE PREMIUM',
-          'Abonnement & AISStream',
-          `Code ${payload.code} validé → ${getTierLabel(payload.tier)} (AISStream déverrouillé)`
-        );
-        showToast('Mode Premium activé — AISStream déverrouillé');
+        activateLocally(payload.code, payload.tier, 'Abonnement & AISStream');
         return { ok: true };
       } catch {
-        return { ok: false, error: 'Serveur de vérification indisponible.' };
+        try {
+          const usedRaw = localStorage.getItem(USED_KEYS_LOCAL_KEY);
+          const usedList: string[] = usedRaw ? (JSON.parse(usedRaw) as string[]) : [];
+          if (usedList.includes(trimmed)) {
+            return { ok: false, error: 'Cette clé a déjà été utilisée hors-ligne sur cet appareil.' };
+          }
+          localStorage.setItem(USED_KEYS_LOCAL_KEY, JSON.stringify([...usedList, trimmed]));
+        } catch {
+          // ignore storage limits
+        }
+        activateLocally(trimmed, syntaxCheck.tier, 'Validation PWA hors-ligne (Regex + localStorage)');
+        return { ok: true };
       }
     },
     [appendLog, showToast]
   );
 
+  const handleOpenActivatePremiumModal = useCallback(() => {
+    setPremiumModalCode('');
+    setPremiumModalError(null);
+    setModal({ type: 'activate-premium' });
+  }, []);
+
+  const handleSubmitPremiumModal = useCallback(async () => {
+    const clean = premiumModalCode.trim().toUpperCase();
+    const syntaxCheck = validerStructureClePremium(clean);
+    if (!syntaxCheck.valid) {
+      setPremiumModalError(syntaxCheck.reason);
+      return;
+    }
+    setPremiumModalBusy(true);
+    setPremiumModalError(null);
+    const res = await handleVerifyAccessCode(clean);
+    setPremiumModalBusy(false);
+    if (res.ok) {
+      setPremiumModalCode('');
+      setPremiumModalError(null);
+      setModal({ type: 'none' });
+    } else {
+      setPremiumModalError(res.error || 'Clé introuvable ou déjà utilisée.');
+    }
+  }, [premiumModalCode, handleVerifyAccessCode]);
+
+  const handleSubmitProfilePremiumKey = useCallback(async () => {
+    const clean = profilePremiumCode.trim().toUpperCase();
+    const syntaxCheck = validerStructureClePremium(clean);
+    if (!syntaxCheck.valid) {
+      setProfilePremiumError(syntaxCheck.reason);
+      return;
+    }
+    setProfilePremiumBusy(true);
+    setProfilePremiumError(null);
+    const res = await handleVerifyAccessCode(clean);
+    setProfilePremiumBusy(false);
+    if (res.ok) {
+      setProfilePremiumCode('');
+      setProfilePremiumError(null);
+    } else {
+      setProfilePremiumError(res.error || 'Clé introuvable ou déjà utilisée.');
+    }
+  }, [profilePremiumCode, handleVerifyAccessCode]);
+
   const handleRevokeLicense = useCallback(() => {
+    try {
+      localStorage.removeItem(MARINA_PREMIUM_STATUS_KEY);
+      localStorage.removeItem(MARINA_PREMIUM_KEY_STORAGE);
+      localStorage.removeItem(DEVICE_FINGERPRINT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     setManualLicense(EMPTY_MANUAL_LICENSE);
     setConfig((prev) => ({
       ...prev,
@@ -1371,6 +1657,58 @@ export default function App() {
     showToast('data_points.json téléchargé');
   }, [waypoints, pointsInteret, appendLog, showToast]);
 
+  const handleExportPointsMedJson = useCallback(() => {
+    exportPointsMediterraneeJson(waypoints, pointsInteret);
+    appendLog(
+      'TERMUX DATA',
+      'points_mediterranee.json',
+      'Jeu de test Méditerranée (Calanque de Sormiou + Skikda) téléchargé pour ~/marine_app'
+    );
+    showToast('points_mediterranee.json téléchargé');
+  }, [waypoints, pointsInteret, appendLog, showToast]);
+
+  const handleExportConfigGnssJson = useCallback(() => {
+    exportConfigGnssJson(syncedConfig, pointsInteret);
+    appendLog(
+      'CONFIG GNSS',
+      'config_gnss.json',
+      'Bloc GNSS standardisé (Crique des Calanques 43.214, 5.441 · WGS84) exporté'
+    );
+    showToast('config_gnss.json téléchargé');
+  }, [syncedConfig, pointsInteret, appendLog, showToast]);
+
+  const handleTestGpsExportIntegrity = useCallback(() => {
+    const report = validateExportGpsIntegrity(waypoints, pointsInteret, trackMemoire);
+    appendLog('EXPORT TEST', 'PDF / XLSX GPS', report.summary);
+    showToast(report.valid ? 'Intégrité GPS PDF/XLSX validée' : report.summary);
+    return report;
+  }, [waypoints, pointsInteret, trackMemoire, appendLog, showToast]);
+
+  const handleDownloadTermuxIndex = useCallback(() => {
+    void downloadTermuxIndexHtml()
+      .then(() => {
+        appendLog(
+          'TERMUX HTML',
+          'index.html',
+          'Carte interactive + formulaire FastAPI téléchargés pour ~/marine_app/index.html'
+        );
+        showToast('index.html (carte & formulaire FastAPI) téléchargé');
+      })
+      .catch(() => {
+        showToast('Impossible de télécharger index.html');
+      });
+  }, [appendLog, showToast]);
+
+  const handleDownloadTermuxMainPy = useCallback(() => {
+    downloadTermuxMainPy();
+    appendLog(
+      'TERMUX API',
+      'main.py',
+      'Serveur FastAPI (uvicorn :8000 · /docs · /points) téléchargé pour ~/marine_app/main.py'
+    );
+    showToast('main.py (FastAPI Termux) téléchargé');
+  }, [appendLog, showToast]);
+
   const handleCapturePoiFromGnrmc = useCallback(() => {
     const parsed = parseGnrmcCoords(telemetry.nmeaSentence);
     const lat = parsed?.lat ?? VESSEL_LAT;
@@ -1384,7 +1722,7 @@ export default function App() {
       lon,
       rayon_m: 500,
       type: 'peche',
-      alerte_collision_ia: hasAccess('collision_ai_alerts', config.marine_tools_config),
+      alerte_collision_ia: hasAccess('collision_ai_alerts', config.marine_tools_config, manualLicense),
       source_nmea: '$GNRMC',
     };
     setPointsInteret((prev) => [newPoi, ...prev]);
@@ -1399,13 +1737,14 @@ export default function App() {
     telemetry.nmeaSentence,
     pointsInteret.length,
     config.marine_tools_config,
+    manualLicense,
     appendLog,
     showToast,
   ]);
 
   const handleTogglePoiAiAlert = useCallback(
     (poiId: string) => {
-      if (!hasAccess('collision_ai_alerts', config.marine_tools_config)) {
+      if (!hasAccess('collision_ai_alerts', config.marine_tools_config, manualLicense)) {
         appendLog(
           'PREMIUM LOCK',
           `hasAccess('collision_ai_alerts')`,
@@ -1422,7 +1761,7 @@ export default function App() {
       setIsConfigDirty(true);
       showToast('Alerte Collision IA mise à jour');
     },
-    [config.marine_tools_config, appendLog, showToast]
+    [config.marine_tools_config, manualLicense, appendLog, showToast]
   );
 
   const handleChangeNavigationZone = useCallback(
@@ -1509,7 +1848,7 @@ export default function App() {
         lon: cleanLon,
         rayon_m: 500,
         type: poiType,
-        alerte_collision_ia: hasAccess('collision_ai_alerts', config.marine_tools_config),
+        alerte_collision_ia: hasAccess('collision_ai_alerts', config.marine_tools_config, manualLicense),
         source_nmea: '$GNRMC',
         tags: [zoneObj.id, poiType, cleanName.toLowerCase()],
         rag_indexed: true,
@@ -1529,6 +1868,7 @@ export default function App() {
       waypoints.length,
       pointsInteret,
       config.marine_tools_config,
+      manualLicense,
       appendLog,
       showToast,
     ]
@@ -1848,6 +2188,13 @@ export default function App() {
 
       if (cmd.startsWith('/export_data_points') || cmd.startsWith('/data_points')) {
         handleExportDataPointsJson();
+        return;
+      }
+
+      if (cmd.startsWith('/points_mediterranee') || cmd.startsWith('/termux_kit')) {
+        handleExportPointsMedJson();
+        handleDownloadTermuxIndex();
+        handleDownloadTermuxMainPy();
         return;
       }
 
@@ -2241,6 +2588,9 @@ export default function App() {
       localStorage.removeItem(TRACK_MEMOIRE_KEY);
       localStorage.removeItem(LICENSE_MEMOIRE_KEY);
       localStorage.removeItem(RAG_MEMOIRE_KEY);
+      localStorage.removeItem(MARINA_PREMIUM_STATUS_KEY);
+      localStorage.removeItem(MARINA_PREMIUM_KEY_STORAGE);
+      localStorage.removeItem(DEVICE_FINGERPRINT_STORAGE_KEY);
     } catch {
       // ignore
     }
@@ -2255,6 +2605,11 @@ export default function App() {
         id: 'MEM-01',
         note: 'Capture GPS 1-clic via navigator.geolocation (sans saisie manuelle lat/lon)',
         timestamp: 'Initialisation',
+      },
+      {
+        id: 'MEM-02',
+        note: 'Marina Visionnaire v1.0.0 : verrouillage matériel getDeviceFingerprint(), modèle Freemium Free vs PRO (89 €/an), config.json et support@marina-visionnaire.com',
+        timestamp: 'v1.0.0',
       },
     ]);
     setTrackMemoire(createInitialTrackMemoire());
@@ -2311,6 +2666,7 @@ export default function App() {
             headingApplied={headingApplied}
             gpsTracker={config.MARINE_GPS_TRACKER}
             toolsConfig={config.marine_tools_config}
+            manualLicense={manualLicense}
             activeZone={activeZone}
             autoLogCountdownSec={autoLogCountdownSec}
             isAdmin={IS_ADMIN}
@@ -2342,6 +2698,7 @@ export default function App() {
             onExportSetupJson={handleExportSetupMarineGpsJson}
             onSelectPlan={handleSelectPlan}
             onVerifyAccessCode={handleVerifyAccessCode}
+            onOpenActivatePremiumModal={handleOpenActivatePremiumModal}
             onOpenGuideClient={() => setModal({ type: 'guide' })}
             onNotify={showToast}
             onExport={handleExport}
@@ -2397,6 +2754,7 @@ export default function App() {
             onChangeZone={handleChangeNavigationZone}
             onSaveCurrentPosition={handleStartCapturePosition}
             onOpenManualPoint={handleOpenManualPointModal}
+            onAddManualPoint={handleAddManualPoint}
             onViewOnMap={(id) => {
               setActiveWaypointId(id);
               setActiveTab('carte-sonar');
@@ -2443,6 +2801,11 @@ export default function App() {
             onExportMedPoisJson={handleExportMedPoisJson}
             onExportLieuxNavJson={handleExportLieuxNavJson}
             onExportDataPointsJson={handleExportDataPointsJson}
+            onExportPointsMedJson={handleExportPointsMedJson}
+            onExportConfigGnssJson={handleExportConfigGnssJson}
+            onTestGpsExportIntegrity={handleTestGpsExportIntegrity}
+            onDownloadTermuxIndex={handleDownloadTermuxIndex}
+            onDownloadTermuxMainPy={handleDownloadTermuxMainPy}
             onOpenGuideClient={() => setModal({ type: 'guide' })}
             onExportPdf={() => handleExport('PDF')}
             onIndexRagDatabase={handleIndexRagDatabase}
@@ -2659,13 +3022,15 @@ export default function App() {
                             ? 'Distribuer Marina Visionnaire (QR Code & PWA)'
                             : modal.type === 'guide'
                               ? 'Guide Client — MarineVision AI (/assets/guide.html)'
-                              : modal.type === 'admin-unlock'
-                                ? adminPinConfigured
-                                  ? 'Déverrouillage Mode Admin'
-                                  : 'Initialiser le Code PIN Admin'
-                                : IS_ADMIN
-                                  ? 'Passerelle Méditerranéenne — Paramètres'
-                                  : 'Marina Visionnaire — Mode Invité'
+                              : modal.type === 'activate-premium'
+                                ? 'Activer mon accès Premium'
+                                : modal.type === 'admin-unlock'
+                                  ? adminPinConfigured
+                                    ? 'Déverrouillage Mode Admin'
+                                    : 'Initialiser le Code PIN Admin'
+                                  : IS_ADMIN
+                                    ? 'Passerelle Méditerranéenne — Paramètres'
+                                    : 'Marina Visionnaire — Mode Invité'
         }
         onClose={() => setModal({ type: 'none' })}
         footer={
@@ -2874,6 +3239,25 @@ export default function App() {
                 className="px-4 py-2 rounded-lg bg-[#00f2fe] text-[#002022] text-xs font-semibold"
               >
                 Fermer
+              </button>
+            </>
+          ) : modal.type === 'activate-premium' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setModal({ type: 'none' })}
+                className="px-3 py-2 rounded-lg bg-[#232a34] text-[#dce3f0] text-xs"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={premiumModalBusy}
+                onClick={() => void handleSubmitPremiumModal()}
+                className="marina-activate-btn px-4 py-2 rounded-lg bg-[#00f2fe] disabled:opacity-50 text-[#002022] text-xs font-bold flex items-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{premiumModalBusy ? 'Vérification...' : 'Activer mon accès Premium'}</span>
               </button>
             </>
           ) : modal.type === 'profile' ? (
@@ -3210,10 +3594,10 @@ export default function App() {
                 MarineVision AI · Méditerranée — {activeZone.label}
               </div>
               <div className="font-mono text-[11px] text-[#dce3f0]">
-                Contact : {PROJECT_CONTACT.phone} · {PROJECT_CONTACT.email}
+                Support : {PROJECT_CONTACT.supportEmail} · {PROJECT_CONTACT.phone} · v{PROJECT_CONTACT.version}
               </div>
               <div className="font-mono text-[11px] text-[#ffba38]">
-                Offres : 1 mois (20 €) · 3 mois (50 €) · 1 an (100 €)
+                Offres : 1 mois (20 €) · 3 mois (50 €) · PRO (89 €/an)
               </div>
               <div className="font-mono text-[#40dcca]">
                 SOG {telemetry.sog.toFixed(1)} kts · COG {String(telemetry.cog).padStart(3, '0')}° ·
@@ -3374,6 +3758,81 @@ export default function App() {
           </div>
         )}
 
+        {modal.type === 'activate-premium' && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitPremiumModal();
+            }}
+            className="space-y-4 text-xs"
+          >
+            <div className="p-3 rounded-lg bg-[#151c25] border border-[#40dcca]/45 space-y-1.5">
+              <div className="font-semibold text-[#e0fdff]">
+                Passage Mode Invité → Mode Premium (AISStream &amp; IA)
+              </div>
+              <p className="text-[#9eb2b8] leading-relaxed">
+                Débloquez le flux AIS temps réel (<strong className="text-[#40dcca]">AISStream</strong>),
+                les alertes collision IA et l&apos;historique illimité <code className="text-[#00f2fe]">visionia_memoire</code>.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="activate-premium-key-input"
+                className="block text-xs font-medium text-[#e0fdff] mb-1.5"
+              >
+                Clé d&apos;accès Premium (<code className="text-[#40dcca]">MV-[DURÉE]-[DATE]-[ID_UNIQUE]</code>)
+              </label>
+              <input
+                id="activate-premium-key-input"
+                type="text"
+                autoFocus
+                maxLength={28}
+                value={premiumModalCode}
+                onChange={(e) => {
+                  setPremiumModalCode(e.target.value.toUpperCase());
+                  setPremiumModalError(null);
+                }}
+                placeholder="Ex : MV-1Y-YYYYMMDD-XXXX ou MV-XXXX-XX"
+                className="w-full bg-[#080f18] border border-[#00f2fe]/50 rounded-lg px-3 py-2.5 text-sm font-mono uppercase tracking-wider text-[#00f2fe] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+              />
+              {premiumModalCode.trim().length > 0 && (() => {
+                const check = validerStructureClePremium(premiumModalCode);
+                return (
+                  <p
+                    className={`mt-1.5 text-[11px] font-mono ${
+                      check.valid ? 'text-[#40dcca]' : 'text-[#ffba38]'
+                    }`}
+                  >
+                    {check.valid ? 'Validation syntaxe JS OK · ' : 'Format JS : '}
+                    {check.reason}
+                  </p>
+                );
+              })()}
+            </div>
+
+            {premiumModalError && (
+              <div className="p-2.5 rounded-lg bg-[#93000a]/30 border border-[#ffb4ab]/40 text-xs text-[#ffb4ab]">
+                {premiumModalError}
+              </div>
+            )}
+
+            <div className="p-3 rounded-lg bg-[#080f18] border border-[#3a494b]/50 space-y-1 text-[11px] text-[#9eb2b8]">
+              <div className="font-semibold text-[#dce3f0]">
+                Validation hybride sécurisée (JS + Whitelist JSON)
+              </div>
+              <div>
+                Offres : <strong className="text-[#ffba38]">1 mois (20 €)</strong> ·{' '}
+                <strong className="text-[#ffba38]">3 mois (50 €)</strong> ·{' '}
+                <strong className="text-[#ffba38]">PRO (89 €/an)</strong>
+              </div>
+              <div>
+                Support licences : {PROJECT_CONTACT.supportEmail} · {PROJECT_CONTACT.phone} (v{PROJECT_CONTACT.version})
+              </div>
+            </div>
+          </form>
+        )}
+
         {modal.type === 'profile' && (
           <div className="space-y-3 text-xs">
             {/* Mode Invité / Session Admin Status (no exposed Admin button in Guest UI) */}
@@ -3395,7 +3854,7 @@ export default function App() {
                   </div>
                 </div>
               </div>
-              {IS_ADMIN && (
+              {IS_ADMIN ? (
                 <button
                   type="button"
                   onClick={() => handleToggleAdminMode(false)}
@@ -3403,6 +3862,16 @@ export default function App() {
                 >
                   Verrouiller (Mode Invité)
                 </button>
+              ) : (
+                config.marine_tools_config.active_plan === 'free' && (
+                  <button
+                    type="button"
+                    onClick={handleOpenActivatePremiumModal}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap bg-[#00f2fe] hover:bg-[#6ff6ff] text-[#002022]"
+                  >
+                    Activer mon accès Premium
+                  </button>
+                )
               )}
             </div>
 
@@ -3654,11 +4123,87 @@ export default function App() {
               </>
             )}
 
-            {/* 4. Abonnement, Cache & PWA */}
-            <div className="p-3 rounded-lg bg-[#151c25] border border-[#3a494b]/50 space-y-2">
-              <div className="text-[11px] font-mono uppercase tracking-wide text-[#9eb2b8]">
-                Abonnement · Cache · PWA
+            {/* 4. Abonnement, Activation Clé Premium, Cache & PWA */}
+            <div className="p-3 rounded-lg bg-[#151c25] border border-[#3a494b]/50 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-mono uppercase tracking-wide text-[#9eb2b8]">
+                  Abonnement · Cache · PWA
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleExecuteMcpCommand(
+                      '/memoire --note "Module activation clé Premium (marina_premium_status / marina_premium_key) mémorisé dans Vision IA"'
+                    )
+                  }
+                  className="text-[11px] font-mono text-[#00f2fe] hover:underline"
+                >
+                  Mémoriser dans Vision IA (/memoire)
+                </button>
               </div>
+
+              {/* Module d'activation de clé Premium (Design Bento Dark + CSS is-hidden) */}
+              <div
+                id="marina-profile-activation-box"
+                className={`marina-bento-activation-form p-3.5 rounded-xl bg-[#080f18] border border-[#40dcca]/45 space-y-2.5 ${
+                  config.marine_tools_config.active_plan !== 'free' ? 'is-hidden' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#e0fdff]">
+                    Activer une clé de licence Premium
+                  </span>
+                  <span className="text-[10px] font-mono text-[#ffba38]">
+                    Regex + localStorage
+                  </span>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSubmitProfilePremiumKey();
+                  }}
+                  className="space-y-2"
+                >
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="marina-profile-key-input"
+                      type="text"
+                      maxLength={28}
+                      value={profilePremiumCode}
+                      onChange={(e) => {
+                        setProfilePremiumCode(e.target.value.toUpperCase());
+                        setProfilePremiumError(null);
+                      }}
+                      placeholder="MV-1Y-YYYYMMDD-XXXX"
+                      aria-label="Clé de licence Premium"
+                      className="flex-1 min-w-0 bg-[#151c25] border border-[#3a494b] rounded-lg px-3 py-2 text-xs font-mono uppercase tracking-wider text-[#00f2fe] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={profilePremiumBusy}
+                      className="marina-activate-btn px-4 py-2 rounded-lg bg-[#00f2fe] disabled:opacity-50 text-[#002022] text-xs font-bold whitespace-nowrap"
+                    >
+                      {profilePremiumBusy ? 'Validation...' : 'Valider la clé'}
+                    </button>
+                  </div>
+                  {profilePremiumCode.trim().length > 0 && (() => {
+                    const check = validerStructureClePremium(profilePremiumCode);
+                    return (
+                      <p
+                        className={`text-[11px] font-mono ${
+                          check.valid ? 'text-[#40dcca]' : 'text-[#ffba38]'
+                        }`}
+                      >
+                        {check.reason}
+                      </p>
+                    );
+                  })()}
+                  {profilePremiumError && (
+                    <p className="text-[11px] text-[#ffb4ab]">{profilePremiumError}</p>
+                  )}
+                </form>
+              </div>
+
               <div className="space-y-1.5 text-[11px]">
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-[#080f18]">
                   <span className="text-[#9eb2b8]">Abonnement &amp; AISStream :</span>
@@ -3666,12 +4211,12 @@ export default function App() {
                     {getTierLabel(config.marine_tools_config.active_plan)} ·{' '}
                     <span
                       className={
-                        hasAccess('ais_stream', config.marine_tools_config)
+                        hasAccess('ais_stream', config.marine_tools_config, manualLicense)
                           ? 'text-[#40dcca]'
                           : 'text-[#ffba38]'
                       }
                     >
-                      {hasAccess('ais_stream', config.marine_tools_config)
+                      {hasAccess('ais_stream', config.marine_tools_config, manualLicense)
                         ? 'AIS Déverrouillé'
                         : 'AIS Verrouillé'}
                     </span>
@@ -3680,20 +4225,22 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-[#080f18]">
                   <span className="text-[#9eb2b8]">Licence &amp; Cache dalles :</span>
                   <span className="font-mono text-[#e0fdff]">
-                    {manualLicense.status === 'active' ? manualLicense.code : 'Standard'} ·{' '}
-                    {cacheSizeMb} Mo · Tampon {telemetry.memoryBufferMb} Mo
+                    {manualLicense.status === 'active'
+                      ? `${manualLicense.code} (marina_premium_status=active)`
+                      : 'Standard'}{' '}
+                    · {cacheSizeMb} Mo · Tampon {telemetry.memoryBufferMb} Mo
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-[#080f18]">
-                  <span className="text-[#9eb2b8]">Offres Validées :</span>
+                  <span className="text-[#9eb2b8]">Offres &amp; Empreinte :</span>
                   <span className="font-mono text-[#ffba38]">
-                    1 mois (20 €) · 3 mois (50 €) · 1 an (100 €)
+                    1 mois (20 €) · 3 mois (50 €) · PRO (89 €/an) · {getDeviceFingerprint()}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-[#080f18]">
-                  <span className="text-[#9eb2b8]">Contact MarineVision AI :</span>
+                  <span className="text-[#9eb2b8]">Support Marina Visionnaire v{PROJECT_CONTACT.version} :</span>
                   <span className="font-mono text-[#e0fdff] break-all">
-                    {PROJECT_CONTACT.phone} · {PROJECT_CONTACT.email}
+                    {PROJECT_CONTACT.supportEmail} · {PROJECT_CONTACT.phone}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-[#080f18]">
@@ -3712,14 +4259,14 @@ export default function App() {
       <div id="print-report-area" className="hidden">
         <div style={{ fontFamily: 'Plus Jakarta Sans, sans-serif', maxWidth: 800, margin: '0 auto' }}>
           <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>
-            MarineVision AI · Méditerranée — Rapport Structure &amp; Mission {activeZone.label}
+            Marina Visionnaire v{PROJECT_CONTACT.version} · Méditerranée — Rapport {activeZone.label}
           </h1>
           <p style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
             {new Date().toLocaleString('fr-FR')} · {activeZone.subtitle}
           </p>
           <p style={{ fontSize: 11, color: '#0f172a', marginTop: 6 }}>
-            Contact : {PROJECT_CONTACT.phone} · {PROJECT_CONTACT.email} | Tarifs : 1 mois (20 €) ·
-            3 mois (50 €) · 1 an (100 €)
+            Support : {PROJECT_CONTACT.supportEmail} · {PROJECT_CONTACT.phone} | Tarifs : 1 mois (20 €) ·
+            3 mois (50 €) · PRO (89 €/an)
           </p>
           <table
             style={{

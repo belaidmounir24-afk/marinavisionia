@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { getTierLabel, hasAccess, PROJECT_CONTACT } from '../utils/accessControl';
 import {
+  ManualLicenseRecord,
   MarineGpsTrackerConfig,
   MarineToolsConfig,
   NavigationZoneConfig,
@@ -31,6 +32,7 @@ import {
   TelemetryState,
 } from '../types/marine';
 import { getCardinal, NAVIGATION_ZONES } from '../utils/navigation';
+import { BarometricPressureCard } from './BarometricPressureCard';
 import { CompassGpsCard } from './CompassGpsCard';
 import { GPSWidget } from './GPSWidget';
 
@@ -41,6 +43,7 @@ interface BentoDashboardProps {
   headingApplied: boolean;
   gpsTracker: MarineGpsTrackerConfig;
   toolsConfig: MarineToolsConfig;
+  manualLicense?: ManualLicenseRecord;
   activeZone?: NavigationZoneConfig;
   autoLogCountdownSec: number;
   isAdmin?: boolean;
@@ -56,6 +59,7 @@ interface BentoDashboardProps {
   onExportSetupJson: () => void;
   onSelectPlan: (tier: SubscriptionTier) => void;
   onVerifyAccessCode: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  onOpenActivatePremiumModal: () => void;
   onOpenGuideClient: () => void;
   onNotify: (msg: string) => void;
   onExport: (fmt: 'PDF' | 'XLSX' | 'JSON') => void;
@@ -102,6 +106,7 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
   headingApplied,
   gpsTracker,
   toolsConfig,
+  manualLicense,
   activeZone = NAVIGATION_ZONES[0],
   autoLogCountdownSec,
   isAdmin = true,
@@ -117,6 +122,7 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
   onExportSetupJson,
   onSelectPlan,
   onVerifyAccessCode,
+  onOpenActivatePremiumModal,
   onOpenGuideClient,
   onNotify,
   onExport,
@@ -127,12 +133,13 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
   const [accessCodeInput, setAccessCodeInput] = useState('');
   const [accessCodeBusy, setAccessCodeBusy] = useState(false);
   const [accessCodeError, setAccessCodeError] = useState<string | null>(null);
+  const [showInlineKeyForm, setShowInlineKeyForm] = useState(false);
   const beamRef = useRef<HTMLDivElement | null>(null);
   const angleRef = useRef(0);
 
   const effectiveTech = isAdmin && showTechDetails;
-  const aisUnlocked = hasAccess('ais_stream', toolsConfig);
-  const isPremiumStatus = toolsConfig.active_plan !== 'free';
+  const aisUnlocked = hasAccess('ais_stream', toolsConfig, manualLicense);
+  const isPremiumStatus = toolsConfig.active_plan !== 'free' && aisUnlocked;
 
   useEffect(() => {
     let rafId = 0;
@@ -494,55 +501,85 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
                 )}
               </div>
             ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const clean = accessCodeInput.trim().toUpperCase();
-                  if (!clean) {
-                    setAccessCodeError('Saisissez un code d’accès (format MV-XXXX-XX).');
-                    return;
-                  }
-                  setAccessCodeBusy(true);
-                  setAccessCodeError(null);
-                  void onVerifyAccessCode(clean).then((res) => {
-                    setAccessCodeBusy(false);
-                    if (res.ok) {
-                      setAccessCodeInput('');
-                      setAccessCodeError(null);
-                    } else {
-                      setAccessCodeError(res.error || 'Code d’accès refusé.');
-                    }
-                  });
-                }}
-                className="space-y-2"
+              <div
+                className={`space-y-2.5 marina-bento-activation-form ${
+                  isPremiumStatus ? 'is-hidden' : ''
+                }`}
               >
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    aria-label="Code d'accès temporaire Abonnement & AISStream"
-                    value={accessCodeInput}
-                    onChange={(e) => {
-                      setAccessCodeInput(e.target.value.toUpperCase());
-                      setAccessCodeError(null);
-                    }}
-                    placeholder="Code d'accès (MV-XXXX-XX)"
-                    className="flex-1 min-w-0 bg-[#080f18] border border-[#3a494b] rounded-lg px-3 py-2 text-xs font-mono uppercase tracking-wider text-[#00f2fe] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    type="submit"
-                    disabled={accessCodeBusy}
-                    className="px-3.5 py-2 rounded-lg bg-[#40dcca] hover:bg-[#6ff6ff] disabled:opacity-50 text-[#002022] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                    type="button"
+                    onClick={onOpenActivatePremiumModal}
+                    className="marina-activate-btn flex-1 min-w-[190px] py-2.5 px-4 rounded-lg bg-[#00f2fe] text-[#002022] text-xs font-bold flex items-center justify-center gap-2 shadow-sm"
                   >
-                    {accessCodeBusy ? 'Vérif...' : 'Activer'}
+                    <KeyRound className="w-4 h-4" />
+                    <span>Activer mon accès Premium</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInlineKeyForm((v) => !v)}
+                    aria-expanded={showInlineKeyForm}
+                    className="py-2.5 px-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#3a494b]/60 text-[11px] font-mono text-[#9eb2b8] hover:text-[#e0fdff] whitespace-nowrap transition-colors"
+                  >
+                    {showInlineKeyForm ? 'Masquer saisie' : 'Saisie rapide'}
                   </button>
                 </div>
-                {accessCodeError && (
-                  <p className="text-[11px] text-[#ffb4ab]">{accessCodeError}</p>
+                {showInlineKeyForm && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = accessCodeInput.trim().toUpperCase();
+                      if (!clean) {
+                        setAccessCodeError(
+                          'Saisissez une clé (MV-[DURÉE]-[DATE]-[ID_UNIQUE] ou MV-XXXX-XX).'
+                        );
+                        return;
+                      }
+                      setAccessCodeBusy(true);
+                      setAccessCodeError(null);
+                      void onVerifyAccessCode(clean).then((res) => {
+                        setAccessCodeBusy(false);
+                        if (res.ok) {
+                          setAccessCodeInput('');
+                          setAccessCodeError(null);
+                          setShowInlineKeyForm(false);
+                        } else {
+                          setAccessCodeError(res.error || 'Code d’accès refusé.');
+                        }
+                      });
+                    }}
+                    className="space-y-2 pt-1"
+                  >
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        aria-label="Code d'accès temporaire Abonnement & AISStream"
+                        value={accessCodeInput}
+                        maxLength={28}
+                        onChange={(e) => {
+                          setAccessCodeInput(e.target.value.toUpperCase());
+                          setAccessCodeError(null);
+                        }}
+                        placeholder="MV-1Y-YYYYMMDD-XXXX ou MV-XXXX-XX"
+                        className="flex-1 min-w-0 bg-[#080f18] border border-[#3a494b] rounded-lg px-3 py-2 text-xs font-mono uppercase tracking-wider text-[#00f2fe] placeholder-[#849495] focus:outline-none focus:border-[#00f2fe]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={accessCodeBusy}
+                        className="marina-activate-btn px-3.5 py-2 rounded-lg bg-[#40dcca] disabled:opacity-50 text-[#002022] text-xs font-bold whitespace-nowrap shrink-0"
+                      >
+                        {accessCodeBusy ? 'Vérif...' : 'Activer'}
+                      </button>
+                    </div>
+                    {accessCodeError && (
+                      <p className="text-[11px] text-[#ffb4ab]">{accessCodeError}</p>
+                    )}
+                    <p className="text-[11px] text-[#9eb2b8]">
+                      Besoin d&apos;une clé Premium AISStream ? Contactez {PROJECT_CONTACT.phone}
+                    </p>
+                  </form>
                 )}
-                <p className="text-[11px] text-[#9eb2b8]">
-                  Besoin d&apos;un accès temporaire AISStream ? Contactez {PROJECT_CONTACT.phone}
-                </p>
-              </form>
+              </div>
             )}
 
             <div className="pt-2 border-t border-[#3a494b]/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -727,6 +764,13 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
         </div>
       </div>
 
+      {/* D3 Barometric Pressure 24h Trend Visualization */}
+      <BarometricPressureCard
+        activeZone={activeZone}
+        showTechDetails={effectiveTech}
+        onNotify={onNotify}
+      />
+
       {/* Integrated React GPSWidget */}
       <GPSWidget
         tracker={gpsTracker}
@@ -742,11 +786,13 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
         onExportXlsx={() => onExport('XLSX')}
       />
 
-      {/* Integrated React Compas + GPS + AISStream */}
+      {/* Integrated React Compas + GPS + AISStream + renderTools */}
       <CompassGpsCard
         telemetry={telemetry}
         toolsConfig={toolsConfig}
+        manualLicense={manualLicense}
         showTechDetails={effectiveTech}
+        isAdmin={isAdmin}
         onSelectPlan={onSelectPlan}
         onNotify={onNotify}
       />

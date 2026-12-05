@@ -1,0 +1,65 @@
+{
+  "schema": "marinevision.config_gnss/v1",
+  "app": "Marina Visionnaire · MarineVision AI",
+  "storage": "visionia_memoire",
+  "gnss": {
+    "sensor_id": "GNSS_L5",
+    "datum": "WGS84",
+    "update_interval_ms": 1000,
+    "nmea_protocol": "NMEA 0183",
+    "source_sentence": "$GNRMC",
+    "baudrate_nmea": 4800,
+    "baudrate_ais": 38400,
+    "constellations": ["GPS", "GLONASS", "Galileo"]
+  },
+  "points_interet_gnss": [
+    {
+      "id": "GNSS-POI-001",
+      "nom": "Crique des Calanques",
+      "region": "Méditerranée Nord-Ouest · Marseille",
+      "type": "mouillage",
+      "lat": 43.214,
+      "lon": 5.441,
+      "gps": {
+        "lat": 43.214,
+        "lon": 5.441,
+        "datum": "WGS84"
+      },
+      "rayon_geofence_m": 450,
+      "alerte_collision_ia": true,
+      "note": "Point d'intérêt GNSS standardisé · mouillage abrité, sonde 10-22 m"
+    },
+    {
+      "id": "GNSS-POI-002",
+      "nom": "Golfe de Skikda · Rade de Stora",
+      "region": "Algérie · Bassin Algéro-Provençal Sud",
+      "type": "navigation",
+      "lat": 36.935,
+      "lon": 6.955,
+      "gps": {
+        "lat": 36.935,
+        "lon": 6.955,
+        "datum": "WGS84"
+      },
+      "rayon_geofence_m": 650,
+      "alerte_collision_ia": true,
+      "note": "Point de calibration GNSS L5 et passerelle principale"
+    },
+    {
+      "id": "GNSS-POI-003",
+      "nom": "Îles Lavezzi",
+      "region": "Corse Sud · Bouches de Bonifacio",
+      "type": "danger",
+      "lat": 41.339,
+      "lon": 9.255,
+      "gps": {
+        "lat": 41.339,
+        "lon": 9.255,
+        "datum": "WGS84"
+      },
+      "rayon_geofence_m": 600,
+      "alerte_collision_ia": true,
+      "note": "Zone granitique sous surveillance AISStream & alerte collision IA"
+    }
+  ]
+}

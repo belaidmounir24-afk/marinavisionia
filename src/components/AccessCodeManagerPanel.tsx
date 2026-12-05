@@ -12,10 +12,14 @@ import { SubscriptionTier } from '../types/marine';
 import {
   buildAndroidModularSnippet,
   buildClientOnboardingMessage,
+  checkAccess,
+  DEFAULT_MARINE_TOOLS_CONFIG,
   genererCodeAcces,
   genererMotDePasse,
+  getDeviceFingerprint,
   getTierLabel,
   TemporaryAccessCodeRecord,
+  validerStructureClePremium,
 } from '../utils/accessControl';
 
 interface AccessCodeManagerPanelProps {
@@ -29,12 +33,14 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
   onNotify,
   onLog,
 }) => {
-  const [tier, setTier] = useState<Exclude<SubscriptionTier, 'free'>>('monthly');
-  const [validDays, setValidDays] = useState<number>(30);
+  const [tier, setTier] = useState<Exclude<SubscriptionTier, 'free'>>('annual');
+  const [validDays, setValidDays] = useState<number>(365);
+  const [keyFormat, setKeyFormat] = useState<'dated' | 'short' | 'studio_pro'>('dated');
   const [codes, setCodes] = useState<TemporaryAccessCodeRecord[]>([]);
   const [latestGenerated, setLatestGenerated] = useState<TemporaryAccessCodeRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [testSummary, setTestSummary] = useState<string | null>(null);
   const [pwdLength, setPwdLength] = useState<number>(14);
   const [pwdSymbols, setPwdSymbols] = useState<boolean>(true);
   const [generatedPassword, setGeneratedPassword] = useState<string>(() =>
@@ -63,7 +69,7 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
     void loadCodes();
   }, [loadCodes]);
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (count = 1) => {
     if (!adminToken) {
       setErrorMsg('Session Admin requise.');
       return;
@@ -77,31 +83,90 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ tier, validDays }),
+        body: JSON.stringify({ tier, validDays, format: keyFormat, count }),
       });
       const data = (await resp.json()) as {
         ok?: boolean;
         record?: TemporaryAccessCodeRecord;
+        records?: TemporaryAccessCodeRecord[];
         error?: string;
       };
-      if (!resp.ok || !data.record) {
+      const createdList = data.records?.length ? data.records : data.record ? [data.record] : [];
+      if (!resp.ok || createdList.length === 0) {
         setErrorMsg(data.error || 'Impossible de générer le code.');
         return;
       }
-      setLatestGenerated(data.record);
-      setCodes((prev) => [data.record!, ...prev]);
+      setLatestGenerated(createdList[0]);
+      setCodes((prev) => [...createdList, ...prev]);
       onLog(
-        'CODE ACCES',
+        'STUDIO PRO',
         'genererCodeAcces()',
-        `Code temporaire ${data.record.code} généré (${getTierLabel(data.record.tier)}, ${validDays}j) → access_codes.json`
+        createdList.length > 1
+          ? `${createdList.length} clés de test (${keyFormat}) générées avec statut Inutilisé → access_codes.json`
+          : `Clé ${createdList[0].code} générée (${getTierLabel(createdList[0].tier)}, statut Inutilisé)`
       );
-      onNotify(`Code d'accès ${data.record.code} généré`);
+      onNotify(
+        createdList.length > 1
+          ? `${createdList.length} clés de test générées (statut Inutilisé)`
+          : `Clé ${createdList[0].code} générée`
+      );
     } catch {
-      const previewCode = genererCodeAcces();
+      const previewCode = genererCodeAcces(keyFormat, tier);
       setErrorMsg(`Serveur hors ligne (aperçu format : ${previewCode}).`);
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRunFunctionalTests = () => {
+    const sampleKey = genererCodeAcces('dated', 'annual');
+    const validCheck = validerStructureClePremium(sampleKey);
+    const invalidCheck = validerStructureClePremium('INVALID-CODE-99');
+    const fingerprint = getDeviceFingerprint();
+    const freeVerdict = checkAccess('ais_stream', DEFAULT_MARINE_TOOLS_CONFIG);
+    const proConfig = { ...DEFAULT_MARINE_TOOLS_CONFIG, active_plan: 'annual' as const };
+    const proVerdict = checkAccess('ais_stream', proConfig, {
+      code: sampleKey,
+      tier: 'annual',
+      provider: 'Manuel',
+      status: 'active',
+      activatedAt: 'Test',
+      storedIn: 'visionia_memoire',
+      deviceFingerprint: fingerprint,
+    });
+    const mismatchVerdict = checkAccess('ais_stream', proConfig, {
+      code: sampleKey,
+      tier: 'annual',
+      provider: 'Manuel',
+      status: 'active',
+      activatedAt: 'Test',
+      storedIn: 'visionia_memoire',
+      deviceFingerprint: 'MV-FP-OTHERDEV',
+    });
+    let storageOk = false;
+    try {
+      const testPayload = JSON.stringify({ code: sampleKey, fingerprint, testedAt: new Date().toISOString() });
+      localStorage.setItem('visionia_test_probe', testPayload);
+      storageOk = localStorage.getItem('visionia_test_probe') === testPayload;
+      localStorage.removeItem('visionia_test_probe');
+    } catch {
+      storageOk = false;
+    }
+    const poiCheck = Boolean(localStorage.getItem('visionia_data_points'));
+    const passed =
+      validCheck.valid &&
+      !invalidCheck.valid &&
+      !freeVerdict.allowed &&
+      proVerdict.allowed &&
+      !mismatchVerdict.allowed &&
+      storageOk &&
+      poiCheck;
+    const summary = passed
+      ? `Tests OK · Regex(${sampleKey})=valide · Empreinte=${fingerprint} · checkAccess(PRO/Lock)=OK · localStorage=OK · data_points=OK`
+      : `Échec partiel · Regex=${String(validCheck.valid)} · Lock=${String(!mismatchVerdict.allowed)} · localStorage=${String(storageOk)} · data_points=${String(poiCheck)}`;
+    setTestSummary(summary);
+    onLog('TEST PWA', 'checkAccess + Empreinte', summary);
+    onNotify(passed ? 'Tests Regex, Empreinte & localStorage réussis' : 'Vérification partielle');
   };
 
   const handleDelete = async (code: string) => {
@@ -141,7 +206,7 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-[#00f2fe]" />
           <h3 className="text-base font-semibold text-[#e0fdff]">
-            Codes d&apos;Accès Temporaires (<code className="text-[#40dcca]">MV-XXXX-XX</code>)
+            Clés Premium (<code className="text-[#40dcca]">MV-[DURÉE]-[DATE]-[ID_UNIQUE]</code>)
           </h3>
         </div>
         <button
@@ -155,16 +220,29 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
       </div>
 
       <p className="text-xs text-[#9eb2b8] leading-relaxed">
-        Générez un code unique via <code className="text-[#e0fdff]">genererCodeAcces()</code>,
-        stocké dans le backend JSON (<code className="text-[#40dcca]">access_codes.json</code>),
-        puis partagez le message client pour basculer du <strong>Mode Invité</strong> au{' '}
-        <strong>Mode Premium (AISStream)</strong>.
+        Validation hybride confirmée : contrôle syntaxique JS (<code className="text-[#e0fdff]">validerStructureClePremium()</code>) puis vérification serveur sur la whitelist <code className="text-[#40dcca]">access_codes.json</code> (usage unique, suivi <strong className="text-[#40dcca]">Inutilisé</strong> / <strong>Utilisé</strong>).
       </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div>
+          <label htmlFor="access-code-format" className="block text-[11px] text-[#9eb2b8] mb-1">
+            Format de clé
+          </label>
+          <select
+            id="access-code-format"
+            value={keyFormat}
+            onChange={(e) => setKeyFormat(e.target.value as 'dated' | 'short' | 'studio_pro')}
+            className="w-full bg-[#080f18] border border-[#3a494b] rounded-lg px-2.5 py-2 text-xs font-mono text-[#40dcca] focus:outline-none focus:border-[#00f2fe]"
+          >
+            <option value="dated">MV-[DURÉE]-[DATE]-[ID] (Standard)</option>
+            <option value="studio_pro">MV-12M-26-XXXXXX (Studio Pro)</option>
+            <option value="short">MV-XXXX-XX (Court Invité)</option>
+          </select>
+        </div>
+
         <div>
           <label htmlFor="access-code-tier" className="block text-[11px] text-[#9eb2b8] mb-1">
-            Formule Premium débloquée
+            Formule débloquée
           </label>
           <select
             id="access-code-tier"
@@ -176,15 +254,15 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
             }}
             className="w-full bg-[#080f18] border border-[#3a494b] rounded-lg px-2.5 py-2 text-xs text-[#e0fdff] focus:outline-none focus:border-[#00f2fe]"
           >
-            <option value="monthly">1 mois · 20 € (AISStream + IA)</option>
+            <option value="annual">PRO · 1 an · 89 €/an (Complet)</option>
             <option value="quarterly">3 mois · 50 € (AISStream + IA)</option>
-            <option value="annual">1 an · 100 € (Complet)</option>
+            <option value="monthly">1 mois · 20 € (AISStream + IA)</option>
           </select>
         </div>
 
         <div>
           <label htmlFor="access-code-days" className="block text-[11px] text-[#9eb2b8] mb-1">
-            Durée de validité du code
+            Durée de validité
           </label>
           <select
             id="access-code-days"
@@ -207,15 +285,42 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
         </div>
       )}
 
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void handleGenerate()}
-        className="w-full py-2.5 px-4 rounded-lg bg-[#00f2fe] hover:bg-[#6ff6ff] disabled:opacity-50 text-[#002022] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-      >
-        <KeyRound className="w-4 h-4" />
-        <span>{busy ? 'Génération...' : 'Générer un code unique (genererCodeAcces)'}</span>
-      </button>
+      {testSummary && (
+        <div className="p-2.5 rounded-lg bg-[#080f18] border border-[#40dcca]/50 text-[11px] font-mono text-[#40dcca]">
+          {testSummary}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleGenerate(1)}
+          className="py-2.5 px-3 rounded-lg bg-[#00f2fe] hover:bg-[#6ff6ff] disabled:opacity-50 text-[#002022] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+        >
+          <KeyRound className="w-4 h-4 shrink-0" />
+          <span>{busy ? 'Génération...' : 'Générer 1 clé'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleGenerate(5)}
+          className="py-2.5 px-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] disabled:opacity-50 border border-[#40dcca]/60 text-[#40dcca] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+        >
+          <KeyRound className="w-4 h-4 shrink-0" />
+          <span>5 codes test</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleRunFunctionalTests}
+          className="py-2.5 px-3 rounded-lg bg-[#19202a] hover:bg-[#232a34] border border-[#3a494b] text-[#e0fdff] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+        >
+          <CheckCircle2 className="w-4 h-4 text-[#40dcca] shrink-0" />
+          <span>Tester Regex &amp; PWA</span>
+        </button>
+      </div>
 
       {latestGenerated && (
         <div className="p-3.5 rounded-lg bg-[#080f18] border border-[#40dcca]/50 space-y-2.5">
@@ -265,8 +370,12 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
 
       {codes.length > 0 && (
         <div className="space-y-1.5 max-h-48 overflow-y-auto">
-          <div className="text-[11px] font-mono text-[#9eb2b8]">
-            Registre backend JSON ({codes.length} code(s))
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#9eb2b8]">
+            <span>Registre Studio Pro JSON ({codes.length} clé(s))</span>
+            <span className="text-[#40dcca]">
+              {codes.filter((c) => c.status === 'active').length} inutilisée(s) ·{' '}
+              {codes.filter((c) => c.status === 'used').length} utilisée(s)
+            </span>
           </div>
           {codes.map((item) => (
             <div
@@ -286,7 +395,7 @@ export const AccessCodeManagerPanel: React.FC<AccessCodeManagerPanelProps> = ({
                     }`}
                   >
                     {item.status === 'active'
-                      ? 'Actif'
+                      ? 'Inutilisé (Actif)'
                       : item.status === 'used'
                         ? 'Utilisé'
                         : 'Expiré'}

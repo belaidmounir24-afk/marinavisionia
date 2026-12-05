@@ -1,0 +1,47 @@
+{
+  "app": "MarineVision AI · Marina Visionnaire",
+  "version": "1.0.0",
+  "support": {
+    "email": "support@marina-visionnaire.com",
+    "phone": "+213 6 97 29 60 59"
+  },
+  "monetization": {
+    "currency": "EUR",
+    "pro_annual_eur": 89,
+    "pro_label": "PRO · 89 €/an",
+    "plans": [
+      {
+        "id": "monthly",
+        "label": "1 mois",
+        "price_eur": 20,
+        "billing_cycle": "Mensuel · 1 mois"
+      },
+      {
+        "id": "quarterly",
+        "label": "3 mois",
+        "price_eur": 50,
+        "billing_cycle": "Trimestriel · 3 mois"
+      },
+      {
+        "id": "annual",
+        "label": "PRO · 1 an",
+        "price_eur": 89,
+        "billing_cycle": "Annuel PRO · 89 €/an"
+      }
+    ]
+  },
+  "auth": {
+    "role": "Administrateur",
+    "envSecretKey": "ADMIN_PIN",
+    "fallbackEnvSecretKey": "ADMIN_ACCESS_CODE",
+    "codePattern": "^[A-Za-z0-9_-]{4,32}$",
+    "tokenTtlHours": 12,
+    "rateLimitWindowMs": 300000,
+    "maxAttempts": 8
+  },
+  "paths": {
+    "dataPoints": "./public/data_points.json",
+    "guideClient": "./public/assets/guide.html",
+    "accessCodesStore": "./data/access_codes.json"
+  }
+}

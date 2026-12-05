@@ -38,32 +38,35 @@ export const GpsJsonWriterPanel: React.FC<GpsJsonWriterPanelProps> = ({
   const [notesByName, setNotesByName] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
-  const jsonPayload = useMemo(
-    () => ({
-      schema: 'marinevision.data_points/v1',
+  const jsonPayload = useMemo(() => {
+    const nowIso = new Date().toISOString();
+    return {
+      schema: 'marinevision.data_points/v2',
       storage_target: 'visionia_memoire',
       file: 'data_points.json',
-      updated_at: new Date().toISOString().slice(0, 16) + 'Z',
+      updated_at: nowIso,
       total_points: pointsNavigation.length,
-      points: pointsNavigation.map((p) => ({
-        nom: p.name,
-        region: getNavigationZone(activeZoneId).label,
-        lat: p.lat,
-        lon: p.long,
-        note: notesByName[p.name.toLowerCase()] || `Sonde ${p.depth} m · ${p.type}`,
-      })),
-      points_gps: pointsNavigation.map((p) => ({
-        id: p.id,
-        name: p.name,
-        lat: p.lat,
-        long: p.long,
-        gps: p.gps || { lat: p.lat, lon: p.long, datum: 'WGS84' },
-        depth: p.depth,
-        type: p.type,
-      })),
-    }),
-    [pointsNavigation, activeZoneId, notesByName]
-  );
+      points: pointsNavigation.map((p, idx) => {
+        const poiType: 'mouillage' | 'peche' | 'danger' | 'navigation' =
+          p.type === 'fish'
+            ? 'peche'
+            : p.type === 'restricted' || p.type === 'wreck'
+              ? 'danger'
+              : 'mouillage';
+        const latVal = p.gps?.lat ?? p.lat ?? 0;
+        const lonVal = p.gps?.lon ?? p.long ?? 0;
+        return {
+          id: `POI_MED_${String(idx + 1).padStart(3, '0')}`,
+          nom: p.name,
+          region: getNavigationZone(activeZoneId).label,
+          type: poiType,
+          gps: { lat: latVal, lon: lonVal, datum: 'WGS84' as const },
+          note: notesByName[p.name.toLowerCase()] || `Sonde ${p.depth} m · ${p.type}`,
+          updated_at: nowIso,
+        };
+      }),
+    };
+  }, [pointsNavigation, activeZoneId, notesByName]);
 
   const formattedJson = useMemo(() => JSON.stringify(jsonPayload, null, 2), [jsonPayload]);
 
@@ -88,6 +91,12 @@ export const GpsJsonWriterPanel: React.FC<GpsJsonWriterPanelProps> = ({
 
     const trimmedName = name.trim();
     const cleanNote = noteStr.trim() || `Sonde ${Number.isNaN(parsedDepth) || parsedDepth <= 0 ? 24 : parsedDepth} m · ${category}`;
+    const poiType =
+      category === 'fish'
+        ? 'peche'
+        : category === 'restricted' || category === 'wreck'
+          ? 'danger'
+          : 'mouillage';
 
     onAddManualPoint({
       name: trimmedName,
@@ -114,6 +123,7 @@ export const GpsJsonWriterPanel: React.FC<GpsJsonWriterPanelProps> = ({
           point: {
             nom: trimmedName,
             region: getNavigationZone(zoneId).label,
+            type: poiType,
             lat: parsedLat,
             lon: parsedLon,
             note: cleanNote,
@@ -136,7 +146,7 @@ export const GpsJsonWriterPanel: React.FC<GpsJsonWriterPanelProps> = ({
 
   const handleDownloadJson = () => {
     const dataPointsDoc = {
-      schema: 'marinevision.data_points/v1',
+      schema: 'marinevision.data_points/v2',
       app: 'MarineVision AI',
       storage: 'visionia_memoire',
       updated_at: new Date().toISOString(),
@@ -156,7 +166,7 @@ export const GpsJsonWriterPanel: React.FC<GpsJsonWriterPanelProps> = ({
     onLog(
       'EXPORT JSON',
       'data_points.json',
-      `${pointsNavigation.length} point(s) exporté(s) (nom, region, lat, lon, note)`
+      `${pointsNavigation.length} point(s) standardisé(s) POI_MED exporté(s)`
     );
     onNotify('data_points.json téléchargé');
   };

@@ -7,11 +7,15 @@ import {
 } from '../types/marine';
 
 export const PROJECT_CONTACT = {
-  organization: 'MarineVision AI',
+  organization: 'Marina Visionnaire · MarineVision AI',
+  version: '1.0.0',
   phone: '+213 6 97 29 60 59',
   email: 'belaid.mounir.40@gmail.com',
+  supportEmail: 'support@marina-visionnaire.com',
   region: 'Méditerranée',
 } as const;
+
+export const DEVICE_FINGERPRINT_STORAGE_KEY = 'marina_device_fingerprint';
 
 export const DEFAULT_MARINE_TOOLS_CONFIG: MarineToolsConfig = {
   schema: 'marine_tools_config.json',
@@ -31,9 +35,9 @@ export const DEFAULT_MARINE_TOOLS_CONFIG: MarineToolsConfig = {
     },
     {
       id: 'annual',
-      label: '1 an',
-      price_eur: 100,
-      billing_cycle: 'Annuel · 1 an',
+      label: 'PRO · 1 an',
+      price_eur: 89,
+      billing_cycle: 'Annuel PRO · 89 €/an',
     },
   ],
   pricing_revised: true,
@@ -93,8 +97,41 @@ export const TURNKEY_LICENSE_PRESETS: Array<{
 }> = [
   { code: 'MV-1M-2026', tier: 'monthly', label: '1 mois (20 €)' },
   { code: 'MV-3M-2026', tier: 'quarterly', label: '3 mois (50 €)' },
-  { code: 'MV-1Y-2026', tier: 'annual', label: '1 an (100 €)' },
+  { code: 'MV-1Y-2026', tier: 'annual', label: 'PRO · 1 an (89 €/an)' },
 ];
+
+export function getDeviceFingerprint(): string {
+  if (typeof navigator === 'undefined') {
+    return 'MV-FP-SERVER';
+  }
+  const ua = navigator.userAgent || 'unknown-ua';
+  const lang = navigator.language || 'fr';
+  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0;
+  const screenInfo =
+    typeof window !== 'undefined' && window.screen
+      ? `${window.screen.width}x${window.screen.height}x${window.screen.colorDepth}`
+      : '0x0';
+  let tz = 'UTC';
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    // ignore timezone errors
+  }
+
+  const raw = `${ua}|${lang}|${cores}|${screenInfo}|${tz}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  const part2 = (h2 >>> 0).toString(16).toUpperCase().padStart(8, '0').slice(0, 4);
+  return `MV-FP-${part1}${part2}`;
+}
 
 export function normalizeSubscriptionTier(rawTier?: string): SubscriptionTier {
   const val = (rawTier || '').toLowerCase();
@@ -139,14 +176,113 @@ export const EMPTY_MANUAL_LICENSE: ManualLicenseRecord = {
   storedIn: 'visionia_memoire',
 };
 
+export interface AccessCheckResult {
+  allowed: boolean;
+  reason: string;
+  deviceMatched: boolean;
+  fingerprint: string;
+  tier: SubscriptionTier;
+}
+
+export function checkAccess(
+  feature: MarineFeatureKey,
+  toolsConfig: MarineToolsConfig,
+  license?: ManualLicenseRecord
+): AccessCheckResult {
+  const fingerprint = getDeviceFingerprint();
+  const rule = toolsConfig.features[feature];
+  if (!rule || !rule.enabled) {
+    return {
+      allowed: false,
+      reason: 'Fonctionnalité désactivée dans la configuration.',
+      deviceMatched: true,
+      fingerprint,
+      tier: toolsConfig.active_plan,
+    };
+  }
+  if (rule.required_tier === 'free') {
+    return {
+      allowed: true,
+      reason: 'Accès Free inclus.',
+      deviceMatched: true,
+      fingerprint,
+      tier: toolsConfig.active_plan,
+    };
+  }
+  if (toolsConfig.active_plan === 'free') {
+    return {
+      allowed: false,
+      reason: 'Fonctionnalité PRO (89 €/an) verrouillée en Mode Free.',
+      deviceMatched: true,
+      fingerprint,
+      tier: 'free',
+    };
+  }
+  if (
+    license &&
+    license.status === 'active' &&
+    license.deviceFingerprint &&
+    license.deviceFingerprint !== fingerprint
+  ) {
+    return {
+      allowed: false,
+      reason: `Verrouillage matériel : licence liée à ${license.deviceFingerprint} (appareil actuel ${fingerprint}).`,
+      deviceMatched: false,
+      fingerprint,
+      tier: toolsConfig.active_plan,
+    };
+  }
+  return {
+    allowed: true,
+    reason: 'Licence PRO vérifiée sur cet appareil.',
+    deviceMatched: true,
+    fingerprint,
+    tier: toolsConfig.active_plan,
+  };
+}
+
 export function hasAccess(
   feature: MarineFeatureKey,
-  toolsConfig: MarineToolsConfig
+  toolsConfig: MarineToolsConfig,
+  license?: ManualLicenseRecord
 ): boolean {
-  const rule = toolsConfig.features[feature];
-  if (!rule || !rule.enabled) return false;
-  if (rule.required_tier === 'free') return true;
-  return toolsConfig.active_plan !== 'free';
+  return checkAccess(feature, toolsConfig, license).allowed;
+}
+
+export interface RenderedToolItem {
+  key: MarineFeatureKey;
+  label: string;
+  tier: 'free' | 'premium';
+  unlocked: boolean;
+  reason: string;
+}
+
+export function getRenderToolsGroups(
+  toolsConfig: MarineToolsConfig,
+  license?: ManualLicenseRecord
+): { freeTools: RenderedToolItem[]; proTools: RenderedToolItem[]; fingerprint: string } {
+  const fingerprint = getDeviceFingerprint();
+  const freeTools: RenderedToolItem[] = [];
+  const proTools: RenderedToolItem[] = [];
+
+  (Object.keys(toolsConfig.features) as MarineFeatureKey[]).forEach((key) => {
+    const rule = toolsConfig.features[key];
+    const verdict = checkAccess(key, toolsConfig, license);
+    const item: RenderedToolItem = {
+      key,
+      label: rule.label,
+      tier: rule.required_tier,
+      unlocked: verdict.allowed,
+      reason: verdict.reason,
+    };
+    if (rule.required_tier === 'free') {
+      freeTools.push(item);
+    } else {
+      proTools.push(item);
+    }
+  });
+
+  return { freeTools, proTools, fingerprint };
 }
 
 export function isWeeklyPricingAnomalous(plans: PricingPlanConfig[]): boolean {
@@ -160,30 +296,169 @@ export function getTierLabel(tier: SubscriptionTier): string {
   switch (tier) {
     case 'monthly':
     case 'weekly':
-      return 'Premium · 1 mois (20 €)';
+      return 'PRO · 1 mois (20 €)';
     case 'quarterly':
-      return 'Premium · 3 mois (50 €)';
+      return 'PRO · 3 mois (50 €)';
     case 'annual':
     case 'yearly':
     case 'one_time':
-      return 'Premium · 1 an (100 €)';
+      return 'PRO · 89 €/an';
     default:
-      return 'Gratuit (Free)';
+      return 'Mode Free (Gratuit)';
   }
 }
 
 export interface TemporaryAccessCodeRecord {
   code: string;
   tier: Exclude<SubscriptionTier, 'free'>;
+  format?: 'dated' | 'studio_pro' | 'short';
   createdAt: string;
   expiresAt: string;
   usedAt: string | null;
   status: 'active' | 'used' | 'expired';
+  deviceFingerprint?: string | null;
 }
 
 const ACCESS_CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export function genererCodeAcces(): string {
+export interface KeyStructureValidationResult {
+  valid: boolean;
+  format: 'dated' | 'studio_pro' | 'short' | 'unknown';
+  tier: Exclude<SubscriptionTier, 'free'>;
+  dateTag: string | null;
+  uniqueId: string | null;
+  reason: string;
+}
+
+export function validerStructureClePremium(rawCode: string): KeyStructureValidationResult {
+  const clean = String(rawCode || '').trim().toUpperCase();
+  if (!clean) {
+    return {
+      valid: false,
+      format: 'unknown',
+      tier: 'annual',
+      dateTag: null,
+      uniqueId: null,
+      reason: 'Saisissez une clé au format MV-[DURÉE]-[DATE]-[ID_UNIQUE].',
+    };
+  }
+
+  const datedMatch = clean.match(/^MV-(1M|3M|1Y)-(\d{4})(\d{2})(\d{2})-([A-Z0-9]{4,6})$/);
+  if (datedMatch) {
+    const [, durTag, yyyyStr, mmStr, ddStr, uid] = datedMatch;
+    const yyyy = Number(yyyyStr);
+    const mm = Number(mmStr);
+    const dd = Number(ddStr);
+    const dateObj = new Date(Date.UTC(yyyy, mm - 1, dd));
+    const dateValid =
+      dateObj.getUTCFullYear() === yyyy &&
+      dateObj.getUTCMonth() === mm - 1 &&
+      dateObj.getUTCDate() === dd;
+
+    if (!dateValid) {
+      return {
+        valid: false,
+        format: 'dated',
+        tier: durTag === '1M' ? 'monthly' : durTag === '3M' ? 'quarterly' : 'annual',
+        dateTag: `${yyyyStr}${mmStr}${ddStr}`,
+        uniqueId: uid,
+        reason: 'Date intégrée dans la clé invalide (YYYYMMDD attendu).',
+      };
+    }
+
+    const tier: Exclude<SubscriptionTier, 'free'> =
+      durTag === '1M' ? 'monthly' : durTag === '3M' ? 'quarterly' : 'annual';
+    return {
+      valid: true,
+      format: 'dated',
+      tier,
+      dateTag: `${yyyyStr}${mmStr}${ddStr}`,
+      uniqueId: uid,
+      reason: `Structure MV-${durTag}-${yyyyStr}${mmStr}${ddStr}-${uid} valide (${getTierLabel(tier)}).`,
+    };
+  }
+
+  const studioMatch = clean.match(/^MV-(1M|3M|12M)-(\d{2})-([A-Z0-9]{6})$/);
+  if (studioMatch) {
+    const [, durTag, yyStr, uid] = studioMatch;
+    const tier: Exclude<SubscriptionTier, 'free'> =
+      durTag === '1M' ? 'monthly' : durTag === '3M' ? 'quarterly' : 'annual';
+    return {
+      valid: true,
+      format: 'studio_pro',
+      tier,
+      dateTag: `20${yyStr}`,
+      uniqueId: uid,
+      reason: `Format Studio Pro valide (${getTierLabel(tier)}).`,
+    };
+  }
+
+  if (/^MV-\d{4}-[A-Z0-9]{2}$/.test(clean)) {
+    return {
+      valid: true,
+      format: 'short',
+      tier: 'monthly',
+      dateTag: null,
+      uniqueId: clean.slice(3),
+      reason: 'Format court Invité valide.',
+    };
+  }
+
+  const compactMatch = clean.match(/^MV-([A-Z0-9]{2,4})-(\d{4})$/);
+  if (compactMatch) {
+    const [, prefixTag, yearStr] = compactMatch;
+    const tier: Exclude<SubscriptionTier, 'free'> =
+      prefixTag === '1M'
+        ? 'monthly'
+        : prefixTag === '3M'
+          ? 'quarterly'
+          : 'annual';
+    return {
+      valid: true,
+      format: 'short',
+      tier,
+      dateTag: yearStr,
+      uniqueId: prefixTag,
+      reason: `Format MV-XX-AAAA valide (${getTierLabel(tier)}).`,
+    };
+  }
+
+  return {
+    valid: false,
+    format: 'unknown',
+    tier: 'annual',
+    dateTag: null,
+    uniqueId: null,
+    reason: 'Format non reconnu. Attendu : MV-[DURÉE]-[DATE]-[ID_UNIQUE] ou MV-XX-AAAA.',
+  };
+}
+
+export function genererCodeAcces(
+  format: 'dated' | 'short' | 'studio_pro' = 'dated',
+  tier: Exclude<SubscriptionTier, 'free'> = 'annual'
+): string {
+  const now = new Date();
+  const dateStamp = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
+
+  if (format === 'dated') {
+    const tierTag = tier === 'monthly' || tier === 'weekly' ? '1M' : tier === 'quarterly' ? '3M' : '1Y';
+    let uid = '';
+    for (let i = 0; i < 4; i += 1) {
+      uid += ACCESS_CODE_ALPHA[randomIndex(ACCESS_CODE_ALPHA.length)];
+    }
+    return `MV-${tierTag}-${dateStamp}-${uid}`;
+  }
+
+  if (format === 'studio_pro') {
+    const yearTag = String(now.getUTCFullYear()).slice(-2);
+    const tierTag = tier === 'monthly' || tier === 'weekly' ? '1M' : tier === 'quarterly' ? '3M' : '12M';
+    let suffix = '';
+    for (let i = 0; i < 6; i += 1) {
+      suffix += ACCESS_CODE_ALPHA[randomIndex(ACCESS_CODE_ALPHA.length)];
+    }
+    return `MV-${tierTag}-${yearTag}-${suffix}`;
+  }
+
   const bytes = new Uint8Array(6);
   if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
     globalThis.crypto.getRandomValues(bytes);
@@ -206,11 +481,11 @@ export function buildClientOnboardingMessage(
 ): string {
   const expDate = new Date(expiresAtIso).toLocaleDateString('fr-FR');
   return [
-    `Bonjour, voici votre code d'accès temporaire Marina Visionnaire (${getTierLabel(tier)}) :`,
-    `Code : ${code}`,
-    `Validité : jusqu'au ${expDate}`,
-    `Pour passer du Mode Invité au Mode Premium (AISStream & Alertes IA débloqués), ouvrez l'app puis saisissez ce code dans la section « Abonnement & AISStream » du tableau Bento.`,
-    `Assistance : ${PROJECT_CONTACT.phone} · ${PROJECT_CONTACT.email}`,
+    `Bonjour, voici votre clé d'accès Marina Visionnaire v${PROJECT_CONTACT.version} (${getTierLabel(tier)}) :`,
+    `Clé : ${code}`,
+    `Validité : jusqu'au ${expDate} (verrouillage matériel sur votre appareil)`,
+    `Pour passer du Mode Free au Mode PRO (AISStream & Alertes IA débloqués), ouvrez l'app puis cliquez sur « Activer mon accès Premium » dans le tableau Bento ou Paramètres.`,
+    `Support : ${PROJECT_CONTACT.supportEmail} · ${PROJECT_CONTACT.phone}`,
   ].join('\n');
 }
 
@@ -278,34 +553,28 @@ export function genererMotDePasse(
 
 export function buildAndroidModularSnippet(): string {
   return [
-    '// Module JavaScript MarineVision AI (compatible Android · Acode / Spck Editor)',
-    'function genererMotDePasse(longueur = 14, avecSymboles = true) {',
-    '  const pools = [',
-    "    'abcdefghijkmnopqrstuvwxyz',",
-    "    'ABCDEFGHJKLMNPQRSTUVWXYZ',",
-    "    '23456789',",
-    "    ...(avecSymboles ? ['!@#$%&*-_+='] : []),",
-    '  ];',
-    "  const tout = pools.join('');",
-    '  const rnd = (n) => {',
-    '    const b = new Uint32Array(1);',
-    '    crypto.getRandomValues(b);',
-    '    return b[0] % n;',
-    '  };',
-    '  const chars = pools.map((p) => p[rnd(p.length)]);',
-    '  while (chars.length < longueur) chars.push(tout[rnd(tout.length)]);',
-    '  for (let i = chars.length - 1; i > 0; i--) {',
-    '    const j = rnd(i + 1);',
-    '    [chars[i], chars[j]] = [chars[j], chars[i]];',
+    '// Module JavaScript Marina Visionnaire v1.0.0 (compatible Android · Acode / Spck)',
+    'function getDeviceFingerprint() {',
+    '  const raw = `${navigator.userAgent}|${navigator.language}|${screen.width}x${screen.height}`;',
+    '  let hash = 0x811c9dc5;',
+    '  for (let i = 0; i < raw.length; i++) {',
+    '    hash ^= raw.charCodeAt(i);',
+    '    hash = Math.imul(hash, 0x01000193);',
     '  }',
-    "  return chars.join('');",
+    "  return 'MV-FP-' + (hash >>> 0).toString(16).toUpperCase().padStart(8, '0');",
     '}',
     '',
-    '// Lecture modulaire des points GPS depuis data_points.json',
-    'async function chargerPointsGPS() {',
-    "  const res = await fetch('./data_points.json');",
-    '  const data = await res.json();',
-    '  return data.points || [];',
+    'function checkAccess(featureTier) {',
+    "  if (featureTier === 'free') return true;",
+    "  const status = localStorage.getItem('marina_premium_status');",
+    "  const boundFp = localStorage.getItem('marina_device_fingerprint');",
+    "  return status === 'active' && (!boundFp || boundFp === getDeviceFingerprint());",
+    '}',
+    '',
+    'function renderTools(tools) {',
+    '  const freeList = tools.filter((t) => t.tier === "free");',
+    '  const proList = tools.filter((t) => t.tier === "pro" && checkAccess("pro"));',
+    '  return { freeList, proList, fingerprint: getDeviceFingerprint() };',
     '}',
   ].join('\n');
 }

@@ -44,6 +44,24 @@
   display: none;
 }
 
+.marina-bento-activation-form {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.marina-bento-activation-form.is-hidden {
+  display: none !important;
+}
+
+.marina-activate-btn {
+  transition: background-color 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease;
+}
+
+.marina-activate-btn:hover:not(:disabled) {
+  background-color: #6ff6ff;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 242, 254, 0.28);
+}
+
 @media print {
   body * {
     visibility: hidden !important;

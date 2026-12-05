@@ -1,6 +1,7 @@
 import {
   LocalRagIndex,
   McpConfig,
+  McpPointSummary,
   NavigationZoneConfig,
   NavigationZoneId,
   NmeaBaudRate,
@@ -146,7 +147,7 @@ export const DEFAULT_MCP_CONFIG: McpConfig = {
     skip_waiting: true,
     anti_cache_headers: true,
     permissions_policy: ['geolocation', 'camera', 'gyroscope', 'magnetometer'],
-    last_deploy_at: '2026-11-23T04:20:00Z',
+    last_deploy_at: '2026-11-27T12:00:00Z',
   },
   marine_tools_config: DEFAULT_MARINE_TOOLS_CONFIG,
   MARINE_GPS_TRACKER: {
@@ -156,7 +157,7 @@ export const DEFAULT_MCP_CONFIG: McpConfig = {
     sampling_rate: '1Hz',
     frequency_hz: 1,
     buffer_size: 25,
-    auto_log_excel: false,
+    auto_log_excel: true,
     auto_log_interval_sec: 60,
     target_file: 'donnees_visionia.xlsx',
     bathymetry_depth_offset_m: 1.4,
@@ -176,7 +177,7 @@ export const DEFAULT_MCP_CONFIG: McpConfig = {
     mode: 'auto_detect',
   },
   geofence: {
-    enabled: false,
+    enabled: true,
     zone_name: 'Cap de Fer · Ras El Hadid',
     lat: 37.075,
     lon: 7.16,
@@ -197,7 +198,7 @@ export const DEFAULT_MCP_CONFIG: McpConfig = {
       galileo: true,
     },
     record_to_memoire: true,
-    auto_sync_xlsx: false,
+    auto_sync_xlsx: true,
   },
   points_navigation: [],
   points_interet: [],
@@ -322,6 +323,21 @@ export const DEFAULT_MED_POINTS_INTERET: PointInteretMed[] = [
     alerte_collision_ia: true,
     source_nmea: '$GNRMC',
     tags: ['al hoceima', 'maroc', 'alboran', 'rif', 'mouillage'],
+    rag_indexed: true,
+  },
+  {
+    id: 'POI-MED-09',
+    nom: 'Crique des Calanques',
+    secteur: 'Marseille — Cassis (config_gnss.json)',
+    bassin: 'Golfe du Lion',
+    pays: 'France',
+    lat: 43.214,
+    lon: 5.441,
+    rayon_m: 450,
+    type: 'mouillage',
+    alerte_collision_ia: true,
+    source_nmea: '$GNRMC',
+    tags: ['crique', 'calanques', 'marseille', 'france', 'gnss', 'mouillage'],
     rag_indexed: true,
   },
 ];
@@ -905,3 +921,20 @@ export function createInitialWaypoints(): Waypoint[] {
     buildWaypointFromCsvRow(row, idx + 1)
   );
 }
+
+export function toCleanMcpPoints(waypoints: Waypoint[]): McpPointSummary[] {
+  return waypoints.map((w) => ({
+    id: w.id,
+    name: w.name,
+    gps: {
+      lat: w.lat,
+      lon: w.lon,
+      datum: 'WGS84',
+    },
+    depth: w.depthM,
+    type: w.rawType || w.category,
+  }));
+}
+
+DEFAULT_MCP_CONFIG.points_navigation = toCleanMcpPoints(createInitialWaypoints());
+

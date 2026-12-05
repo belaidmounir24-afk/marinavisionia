@@ -1,0 +1,90 @@
+{
+  "schema": "marinevision.points_mediterranee/v1",
+  "app": "Marine Méditerranée (Termux / FastAPI)",
+  "dossier_termux": "~/marine_app",
+  "endpoint_local": "http://localhost:8000/points",
+  "swagger_docs": "http://localhost:8000/docs",
+  "updated_at": "2026-11-27T10:53:00Z",
+  "points": [
+    {
+      "id": "MED-01",
+      "nom": "Calanque de Sormiou",
+      "region": "Marseille · Méditerranée Nord-Ouest",
+      "lat": 43.2102,
+      "lon": 5.4204,
+      "note": "Point test FastAPI / Termux : abri côtier, fond sableux 8-18 m"
+    },
+    {
+      "id": "MED-02",
+      "nom": "Île Srigina",
+      "region": "Golfe de Skikda",
+      "lat": 36.9355,
+      "lon": 6.8902,
+      "note": "Phare et passe nord-ouest, fond rocheux 18-32 m"
+    },
+    {
+      "id": "MED-03",
+      "nom": "Rade de Stora",
+      "region": "Golfe de Skikda",
+      "lat": 36.9061,
+      "lon": 6.8794,
+      "note": "Mouillage abrité, calibration GNSS"
+    },
+    {
+      "id": "MED-04",
+      "nom": "Cap de Fer",
+      "region": "Golfe de Skikda",
+      "lat": 37.0815,
+      "lon": 7.1720,
+      "note": "Pointe rocheuse, zone geofence 800 m"
+    },
+    {
+      "id": "MED-05",
+      "nom": "Archipel de La Maddalena",
+      "region": "Sardaigne Nord",
+      "lat": 41.2167,
+      "lon": 9.4061,
+      "note": "Bouches de Bonifacio, courants fréquents"
+    },
+    {
+      "id": "MED-06",
+      "nom": "Îles Lavezzi",
+      "region": "Corse Sud",
+      "lat": 41.3397,
+      "lon": 9.2564,
+      "note": "Écueils granitiques, vigilance sondeur"
+    },
+    {
+      "id": "MED-07",
+      "nom": "Cap Bon",
+      "region": "Tunisie Nord-Est",
+      "lat": 37.0789,
+      "lon": 11.0453,
+      "note": "Route hauturière Sicile-Tunisie"
+    },
+    {
+      "id": "MED-08",
+      "nom": "Îles Kornati",
+      "region": "Mer Adriatique",
+      "lat": 43.8056,
+      "lon": 15.3236,
+      "note": "Archipel karstique, passes étroites"
+    },
+    {
+      "id": "MED-09",
+      "nom": "Costa Brava",
+      "region": "Catalogne",
+      "lat": 41.8492,
+      "lon": 3.1286,
+      "note": "Abris côtiers et criques"
+    },
+    {
+      "id": "MED-10",
+      "nom": "Al Hoceïma",
+      "region": "Mer d'Alboran",
+      "lat": 35.2517,
+      "lon": -3.9372,
+      "note": "Baie abritée méditerranéenne"
+    }
+  ]
+}
